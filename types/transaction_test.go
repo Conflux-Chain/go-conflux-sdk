@@ -2,12 +2,14 @@ package types
 
 import (
 	"encoding/hex"
-	"github.com/Conflux-Chain/go-conflux-sdk/utils"
+	"encoding/json"
 	"reflect"
 	"testing"
 
+	"github.com/Conflux-Chain/go-conflux-sdk/utils"
 	"github.com/ethereum/go-ethereum/rlp"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestRLPMarshalTransaction(t *testing.T) {
@@ -175,6 +177,75 @@ func TestJsonTransaction(t *testing.T) {
 
 		assert.Equal(t, expect, string(actual))
 	}
+}
+
+func TestPqSignatureJSON(t *testing.T) {
+	cases := []struct {
+		hex    string
+		scheme uint64
+	}{
+		{"0x1", PqSchemeMLDSA44},
+		{"0x2", PqSchemeFNDSA512},
+		{"0x3", PqSchemeSLHDSASha2128s},
+		{"0x4", PqSchemeLMS},
+	}
+	for _, tc := range cases {
+		input := `{"scheme":"` + tc.hex + `","publicKey":"0x0102","signature":"0x0304"}`
+		var sig PqSignature
+		require.NoError(t, utils.JsonUnmarshal([]byte(input), &sig))
+		assert.Equal(t, tc.scheme, uint64(sig.Scheme))
+		assert.Equal(t, []byte{0x01, 0x02}, []byte(sig.PublicKey))
+		assert.Equal(t, []byte{0x03, 0x04}, []byte(sig.Signature))
+
+		encoded, err := utils.JsonMarshal(sig)
+		require.NoError(t, err)
+		assert.JSONEq(t, input, string(encoded))
+	}
+}
+
+func TestTransactionPqSignatureJSON(t *testing.T) {
+	input := `{"v":"0x0","r":"0x0","s":"0x0","pqSignature":{"scheme":"0x1","publicKey":"0x0102","signature":"0x0304"}}`
+	var tx Transaction
+	require.NoError(t, utils.JsonUnmarshal([]byte(input), &tx))
+	require.NotNil(t, tx.PqSignature)
+	assert.Equal(t, PqSchemeMLDSA44, uint64(tx.PqSignature.Scheme))
+	assert.Equal(t, []byte{0x01, 0x02}, []byte(tx.PqSignature.PublicKey))
+	assert.Equal(t, []byte{0x03, 0x04}, []byte(tx.PqSignature.Signature))
+	require.NotNil(t, tx.V)
+	require.NotNil(t, tx.R)
+	require.NotNil(t, tx.S)
+	assert.Zero(t, tx.V.ToInt().Sign())
+	assert.Zero(t, tx.R.ToInt().Sign())
+	assert.Zero(t, tx.S.ToInt().Sign())
+	assert.Nil(t, tx.YParity)
+
+	encoded, err := utils.JsonMarshal(tx)
+	require.NoError(t, err)
+	var raw map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal(encoded, &raw))
+	assert.JSONEq(t, `{"scheme":"0x1","publicKey":"0x0102","signature":"0x0304"}`, string(raw["pqSignature"]))
+
+	tx.AccessList = AccessList{}
+	encoded, err = utils.JsonMarshal(tx)
+	require.NoError(t, err)
+	raw = nil
+	require.NoError(t, json.Unmarshal(encoded, &raw))
+	assert.JSONEq(t, `{"scheme":"0x1","publicKey":"0x0102","signature":"0x0304"}`, string(raw["pqSignature"]))
+	assert.JSONEq(t, `[]`, string(raw["accessList"]))
+}
+
+func TestTransactionWithoutPqSignature(t *testing.T) {
+	input := `{"v":"0x1b","r":"0x1","s":"0x2"}`
+	var tx Transaction
+	require.NoError(t, utils.JsonUnmarshal([]byte(input), &tx))
+	assert.Nil(t, tx.PqSignature)
+
+	encoded, err := utils.JsonMarshal(tx)
+	require.NoError(t, err)
+	var raw map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal(encoded, &raw))
+	_, ok := raw["pqSignature"]
+	assert.False(t, ok)
 }
 
 func TestJsonMarshalTransactionStatus(t *testing.T) {

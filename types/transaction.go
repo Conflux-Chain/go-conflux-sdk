@@ -17,6 +17,23 @@ import (
 	"github.com/pkg/errors"
 )
 
+// Post-quantum signature scheme ids returned by core space transaction RPCs.
+// See conflux-rust PqSignature: 1 ML-DSA-44, 2 FN-DSA-512, 3 SLH-DSA-SHA2-128s, 4 LMS.
+const (
+	PqSchemeMLDSA44        uint64 = 1
+	PqSchemeFNDSA512       uint64 = 2
+	PqSchemeSLHDSASha2128s uint64 = 3
+	PqSchemeLMS            uint64 = 4
+)
+
+// PqSignature is the post-quantum signature of a 1559 or 7702 transaction.
+// When it is set, v, r and s are zero and yParity is omitted.
+type PqSignature struct {
+	Scheme    hexutil.Uint64 `json:"scheme"`
+	PublicKey hexutil.Bytes  `json:"publicKey"`
+	Signature hexutil.Bytes  `json:"signature"`
+}
+
 // Transaction represents a transaction with signature in Conflux.
 // it is the response from conflux node when sending rpc request, such as cfx_getTransactionByHash
 type Transaction struct {
@@ -47,6 +64,9 @@ type Transaction struct {
 	R       *hexutil.Big    `json:"r"`
 	S       *hexutil.Big    `json:"s"`
 	YParity *hexutil.Uint64 `json:"yParity,omitempty"`
+	// PqSignature is set for a post-quantum signature. v, r and s are zero in that case.
+	// The SDK RLP encoding of Transaction does not include this field.
+	PqSignature *PqSignature `json:"pqSignature,omitempty"`
 }
 
 // The custom serialization method is designed so that the access list

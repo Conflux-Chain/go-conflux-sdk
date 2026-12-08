@@ -1,6 +1,10 @@
 Go-conflux-sdk Change Log
 ============
 
+Unreleased
+------------
+-   Support `pqSignature` on core space transaction RPCs for post-quantum signatures. `v`, `r` and `s` are zero for those transactions.
+
 v1.6.0
 ------------
 -   Support 1559 related rpcs
