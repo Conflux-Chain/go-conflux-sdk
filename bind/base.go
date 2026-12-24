@@ -100,6 +100,16 @@ func LinkLibrary(bytecode string, pattern string, library types.Address) (string
 	return strings.ReplaceAll(bytecode, placeholder, strings.TrimPrefix(library.GetHexAddress(), "0x")), nil
 }
 
+// DecodeBytecode decodes the hex encoded bytecode, and returns error if it's invalid,
+// for example it contains the placeholders of libraries which are not linked.
+func DecodeBytecode(bytecode string) ([]byte, error) {
+	if i := strings.Index(bytecode, "__$"); i >= 0 {
+		return nil, errors.Errorf("bytecode contains unlinked library placeholder at position %v", i)
+	}
+	decoded, err := hexutil.Decode(bytecode)
+	return decoded, errors.Wrap(err, "invalid bytecode")
+}
+
 // CreateAddress creates an ethereum address given the bytes and the nonce
 func CreateAddress(b cfxaddress.Address, nonce uint64, initBytecode []byte) cfxaddress.Address {
 	data, _ := rlp.EncodeToBytes([]interface{}{b, nonce, initBytecode})

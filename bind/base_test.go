@@ -58,6 +58,17 @@ func TestLinkLibrary(t *testing.T) {
 	assert.Error(t, err)
 }
 
+func TestDecodeBytecode(t *testing.T) {
+	code, err := DecodeBytecode("0x6080")
+	assert.NoError(t, err)
+	assert.Equal(t, []byte{0x60, 0x80}, code)
+
+	for _, invalid := range []string{"0x60__$" + strings.Repeat("ab", 17) + "$__6080", "0x608", "0x60zz", "6080"} {
+		_, err = DecodeBytecode(invalid)
+		assert.Error(t, err)
+	}
+}
+
 // The generated code must be able to compile, including the contract which depends on libraries, the one without
 // any call method, and the one of which the method name conflicts with the generated name.
 func TestGeneratedCodeCompiles(t *testing.T) {
@@ -81,6 +92,10 @@ func TestGeneratedCodeCompiles(t *testing.T) {
 	}
 	assert.Contains(t, codes["linked"], "libAAddr types.Address, libBAddr types.Address, owner common.Address")
 	assert.Contains(t, codes["linked"], "FWithError0(")
+	for _, code := range codes {
+		assert.Contains(t, code, "bind.DecodeBytecode(")
+		assert.NotContains(t, code, "common.FromHex(")
+	}
 
 	// it must be in the module so as to import the sdk
 	dir, err := os.MkdirTemp(".", "testgen")

@@ -156,15 +156,19 @@ var (
 		    return nil, nil, nil, err
 		  }
 		  {{if .Libraries}}
-		  linkedBin := {{.Type}}Bin
+		  __linkedBin := {{.Type}}Bin
 		  {{range $pattern, $name := .Libraries}}
-		  linkedBin, err = bind.LinkLibrary(linkedBin, "{{$pattern}}", {{decapitalise $name}}Addr)
+		  __linkedBin, err = bind.LinkLibrary(__linkedBin, "{{$pattern}}", {{decapitalise $name}}Addr)
 		  if err != nil {
 		    return nil, nil, nil, err
 		  }
 		  {{end}}
 		  {{end}}
-		  tx, hash, contract, err := bind.DeployContract(auth, parsed, common.FromHex({{if .Libraries}}linkedBin{{else}}{{.Type}}Bin{{end}}), backend {{range .Constructor.Inputs}}, {{.Name}}{{end}})
+		  __bytecode, err := bind.DecodeBytecode({{if .Libraries}}__linkedBin{{else}}{{.Type}}Bin{{end}})
+		  if err != nil {
+		    return nil, nil, nil, err
+		  }
+		  tx, hash, contract, err := bind.DeployContract(auth, parsed, __bytecode, backend {{range .Constructor.Inputs}}, {{.Name}}{{end}})
 		  if err != nil {
 		    return nil, nil, nil, err
 		  }
