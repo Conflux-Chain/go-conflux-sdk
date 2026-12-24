@@ -129,6 +129,13 @@ func Bind(types []string, abis []string, bytecodes []string, fsigs []map[string]
 				transacts[original.Name] = &tmplMethod{Original: original, Normalized: normalized, Structured: structured(original.Outputs)}
 			}
 		}
+		// Name the bulk transactor methods which return error, and avoid conflicts with the contract methods
+		for _, method := range transacts {
+			method.WithErrorName = method.Normalized.Name + "WithError"
+			for i := 0; transactIdentifiers[method.WithErrorName]; i++ {
+				method.WithErrorName = fmt.Sprintf("%sWithError%d", method.Normalized.Name, i)
+			}
+		}
 		for _, original := range evmABI.Events {
 			// Skip anonymous events as they don't support explicit filtering
 			if original.Anonymous {

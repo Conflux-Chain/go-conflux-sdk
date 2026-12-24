@@ -1,0 +1,118 @@
+package bulk_test
+
+import (
+	"math/big"
+	"testing"
+
+	sdk "github.com/Conflux-Chain/go-conflux-sdk"
+	"github.com/Conflux-Chain/go-conflux-sdk/bind"
+	"github.com/Conflux-Chain/go-conflux-sdk/cfxclient/bulk"
+	standardcontract "github.com/Conflux-Chain/go-conflux-sdk/contract_meta/standard_contract"
+	"github.com/Conflux-Chain/go-conflux-sdk/internal/mockrpc"
+	"github.com/Conflux-Chain/go-conflux-sdk/types"
+	"github.com/Conflux-Chain/go-conflux-sdk/types/cfxaddress"
+	"github.com/stretchr/testify/assert"
+)
+
+var contractAddress = cfxaddress.MustNewFromHex("0x8000000000000000000000000000000000000001", 1)
+
+func TestBulkCallerClearOutputHandlers(t *testing.T) {
+	node := mockrpc.New(t, 1, 1)
+	node.Return("cfx_call", "0x01")
+	node.Return("cfx_getCode", "0x6080")
+	caller := bulk.NewBulkCaller(sdk.MustNewClient(node.URL))
+
+	count := 0
+	handler := func([]byte) error { count++; return nil }
+
+	callErr := new(error)
+	caller.Customer().ContractCall(types.CallRequest{To: &contractAddress}, nil, handler, callErr)
+	assert.NoError(t, caller.Execute())
+	assert.NoError(t, *callErr)
+	assert.Equal(t, 1, count)
+
+	// the handler of the previous round must not handle the result of the new round
+	caller.Clear()
+	code, codeErr := caller.GetCode(contractAddress)
+	assert.NoError(t, caller.Execute())
+	assert.NoError(t, *codeErr)
+	assert.Equal(t, "0x6080", code.String())
+	assert.Equal(t, 1, count)
+
+	// new handlers still work after clear
+	caller.Clear()
+	caller.Customer().ContractCall(types.CallRequest{To: &contractAddress}, nil, handler, callErr)
+	assert.NoError(t, caller.Execute())
+	assert.Equal(t, 2, count)
+}
+
+func TestBulkSenderNonceOfAddressAliases(t *testing.T) {
+	node := mockrpc.New(t, 1029, 1029)
+	node.Return("cfx_getNextNonce", "0x7")
+	node.Return("txpool_nextNonce", "0x7")
+	node.Return("cfx_getAccountPendingTransactions", map[string]interface{}{"pendingCount": "0x0", "pendingTransactions": []string{}})
+	client := sdk.MustNewClient(node.URL)
+	am := sdk.NewPrivatekeyAccountManager([]string{"0x0101010101010101010101010101010101010101010101010101010101010101"}, 1029)
+	client.SetAccountManager(am)
+
+	account := am.List()[0]
+	withoutNetwork := cfxaddress.MustNewFromHex(account.GetHexAddress())
+	assert.NotEqual(t, account.String(), withoutNetwork.String())
+
+	newTx := func(from cfxaddress.Address, nonce *big.Int) *types.UnsignedTransaction {
+		tx := &types.UnsignedTransaction{To: &contractAddress}
+		tx.From, tx.Gas, tx.StorageLimit = &from, types.NewBigInt(21000), types.NewUint64(0)
+		if nonce != nil {
+			tx.Nonce = types.NewBigInt(nonce.Uint64())
+		}
+		return tx
+	}
+
+	for _, source := range []types.NonceType{types.NONCE_TYPE_AUTO, types.NONCE_TYPE_NONCE, types.NONCE_TYPE_PENDING_NONCE} {
+		sender := bulk.NewBulkSender(*client)
+		sender.AppendTransaction(newTx(account, nil)).
+			AppendTransaction(newTx(withoutNetwork, nil)).
+			AppendTransaction(newTx(withoutNetwork, big.NewInt(9))).
+			AppendTransaction(newTx(account, nil))
+
+		txs, err := sender.PopulateTransactions(source)
+		assert.NoError(t, err)
+
+		var nonces []uint64
+		for _, tx := range txs {
+			nonces = append(nonces, tx.Nonce.ToInt().Uint64())
+		}
+		assert.Equal(t, []uint64{7, 8, 9, 10}, nonces)
+	}
+}
+
+func TestGeneratedBulkBindingsWhenPackFails(t *testing.T) {
+	node := mockrpc.New(t, 1, 1)
+	node.Return("cfx_call", "0x0000000000000000000000000000000000000000000000000000000000000005")
+	client := sdk.MustNewClient(node.URL)
+	value := types.NewBigInt(1000)
+	owner := contractAddress.MustGetCommonAddress()
+
+	transactor, err := standardcontract.NewERC20BulkTransactor(contractAddress, client)
+	assert.NoError(t, err)
+
+	_, err = transactor.TransferWithError(&bind.TransactOpts{Value: value}, owner, big.NewInt(-1))
+	assert.Error(t, err)
+
+	tx, err := transactor.TransferWithError(&bind.TransactOpts{Value: value}, owner, big.NewInt(1))
+	assert.NoError(t, err)
+	assert.Equal(t, transactor.Transfer(&bind.TransactOpts{Value: value}, owner, big.NewInt(1)), tx)
+	assert.Len(t, tx.Data, 4+32*2)
+
+	// the error of packing is kept after executing, and other requests are not affected
+	erc721, err := standardcontract.NewERC721BulkCaller(contractAddress, client)
+	assert.NoError(t, err)
+	caller := bulk.NewBulkCaller(client)
+	_, badErr := erc721.OwnerOf(*caller, nil, big.NewInt(-1))
+	assert.Error(t, *badErr)
+	balance, balanceErr := erc721.BalanceOf(*caller, nil, owner)
+	assert.NoError(t, caller.Execute())
+	assert.Error(t, *badErr)
+	assert.NoError(t, *balanceErr)
+	assert.Equal(t, big.NewInt(5), *balance)
+}

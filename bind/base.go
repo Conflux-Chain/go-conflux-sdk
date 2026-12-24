@@ -2,6 +2,7 @@ package bind
 
 import (
 	"context"
+	"strings"
 
 	"github.com/Conflux-Chain/go-conflux-sdk/types"
 	"github.com/Conflux-Chain/go-conflux-sdk/types/cfxaddress"
@@ -11,6 +12,7 @@ import (
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/event"
 	"github.com/ethereum/go-ethereum/rlp"
+	"github.com/pkg/errors"
 )
 
 // SignerFn is a signer function callback when a contract requires a method to
@@ -84,6 +86,20 @@ func DeployContract(opts *TransactOpts, abi abi.ABI, bytecode []byte, backend Co
 	return tx, hash, c, nil
 }
 
+// LinkLibrary replaces the placeholders of a library in the hex encoded bytecode with the address of
+// the deployed library. The pattern is the hash part of the placeholder, which looks like "__$pattern$__".
+func LinkLibrary(bytecode string, pattern string, library types.Address) (string, error) {
+	if library.GetAddressType() != cfxaddress.AddressTypeContract {
+		return "", errors.Errorf("library address %v is not a contract address", library.String())
+	}
+
+	placeholder := "__$" + pattern + "$__"
+	if !strings.Contains(bytecode, placeholder) {
+		return "", errors.Errorf("library placeholder %v not found in bytecode", placeholder)
+	}
+	return strings.ReplaceAll(bytecode, placeholder, strings.TrimPrefix(library.GetHexAddress(), "0x")), nil
+}
+
 // CreateAddress creates an ethereum address given the bytes and the nonce
 func CreateAddress(b cfxaddress.Address, nonce uint64, initBytecode []byte) cfxaddress.Address {
 	data, _ := rlp.EncodeToBytes([]interface{}{b, nonce, initBytecode})
@@ -138,13 +154,29 @@ func (c *BoundContract) Call(opts *CallOpts, results *[]interface{}, method stri
 	return c.abi.UnpackIntoInterface(res[0], method, output)
 }
 
+// GenRequest creates a call request of the contract method.
+//
+// Deprecated: the error of packing params is ignored, in which case the data of the returned request is empty.
+// Use GenRequestWithError instead.
 func (c *BoundContract) GenRequest(opts *CallOpts, method string, params ...interface{}) types.CallRequest {
+	input, _ := c.abi.Pack(method, params...)
+	return c.newCallRequest(opts, input)
+}
+
+// GenRequestWithError creates a call request of the contract method, and returns error if failed to pack params.
+func (c *BoundContract) GenRequestWithError(opts *CallOpts, method string, params ...interface{}) (types.CallRequest, error) {
+	input, err := c.abi.Pack(method, params...)
+	if err != nil {
+		return types.CallRequest{}, errors.Wrapf(err, "failed to pack params of method %v", method)
+	}
+	return c.newCallRequest(opts, input), nil
+}
+
+func (c *BoundContract) newCallRequest(opts *CallOpts, input []byte) types.CallRequest {
 	// Don't crash on a lazy user
 	if opts == nil {
 		opts = new(CallOpts)
 	}
-	// Pack the input, call and unpack the results
-	input, _ := c.abi.Pack(method, params...)
 	inputStr := hexutil.Bytes(input).String()
 
 	msg := types.CallRequest{From: opts.From, To: &c.address, Data: &inputStr}
@@ -210,9 +242,26 @@ func (c *BoundContract) transact(opts *TransactOpts, contract *types.Address, in
 	return &utx, &hash, err
 }
 
+// GenUnsignedTransaction creates an unsigned transaction which invokes the contract method.
+//
+// Deprecated: the error of packing params is ignored, in which case the returned transaction has empty data but still
+// carries the value, so sending it is a plain transfer to the contract. Use GenUnsignedTransactionWithError instead.
 func (c *BoundContract) GenUnsignedTransaction(opts *TransactOpts, method string, params ...interface{}) types.UnsignedTransaction {
 	input, _ := c.abi.Pack(method, params...)
+	return c.newUnsignedTransaction(opts, input)
+}
 
+// GenUnsignedTransactionWithError creates an unsigned transaction which invokes the contract method,
+// and returns error if failed to pack params.
+func (c *BoundContract) GenUnsignedTransactionWithError(opts *TransactOpts, method string, params ...interface{}) (types.UnsignedTransaction, error) {
+	input, err := c.abi.Pack(method, params...)
+	if err != nil {
+		return types.UnsignedTransaction{}, errors.Wrapf(err, "failed to pack params of method %v", method)
+	}
+	return c.newUnsignedTransaction(opts, input), nil
+}
+
+func (c *BoundContract) newUnsignedTransaction(opts *TransactOpts, input []byte) types.UnsignedTransaction {
 	utxBase := opts
 	if opts == nil {
 		utxBase = &TransactOpts{}

@@ -28,6 +28,7 @@ var (
 	_ = common.Big1
 	_ = ethtypes.BloomLookup
 	_ = event.NewSubscription
+	_ = bulk.NewBulkCaller
 )
 
 // ERC777ABI is the input ABI used to generate the binding from.
@@ -228,7 +229,6 @@ func (_ERC777 *ERC777BulkCaller) BalanceOf(bulkcaller bulk.BulkCaller, opts *bin
 	if opts == nil {
 		opts = new(bind.CallOpts)
 	}
-	__request := _ERC777.contract.GenRequest(opts, "balanceOf", owner)
 
 	out0 := new(*big.Int)
 
@@ -244,6 +244,15 @@ func (_ERC777 *ERC777BulkCaller) BalanceOf(bulkcaller bulk.BulkCaller, opts *bin
 		*out0 = *abi.ConvertType(out[0], new(*big.Int)).(**big.Int)
 
 		return nil
+	}
+
+	__request, __packErr := _ERC777.contract.GenRequestWithError(opts, "balanceOf", owner)
+	if __packErr != nil {
+		// the request is not appended to bulkcaller, so the error will not be overwritten when executing
+		*__err = __packErr
+
+		return out0, __err
+
 	}
 
 	bulkcaller.Customer().ContractCall(__request, opts.EpochNumber, outDecoder, __err)
@@ -291,7 +300,6 @@ func (_ERC777 *ERC777BulkCaller) DefaultOperators(bulkcaller bulk.BulkCaller, op
 	if opts == nil {
 		opts = new(bind.CallOpts)
 	}
-	__request := _ERC777.contract.GenRequest(opts, "defaultOperators")
 
 	out0 := new([]common.Address)
 
@@ -307,6 +315,15 @@ func (_ERC777 *ERC777BulkCaller) DefaultOperators(bulkcaller bulk.BulkCaller, op
 		*out0 = *abi.ConvertType(out[0], new([]common.Address)).(*[]common.Address)
 
 		return nil
+	}
+
+	__request, __packErr := _ERC777.contract.GenRequestWithError(opts, "defaultOperators")
+	if __packErr != nil {
+		// the request is not appended to bulkcaller, so the error will not be overwritten when executing
+		*__err = __packErr
+
+		return out0, __err
+
 	}
 
 	bulkcaller.Customer().ContractCall(__request, opts.EpochNumber, outDecoder, __err)
@@ -354,7 +371,6 @@ func (_ERC777 *ERC777BulkCaller) Granularity(bulkcaller bulk.BulkCaller, opts *b
 	if opts == nil {
 		opts = new(bind.CallOpts)
 	}
-	__request := _ERC777.contract.GenRequest(opts, "granularity")
 
 	out0 := new(*big.Int)
 
@@ -370,6 +386,15 @@ func (_ERC777 *ERC777BulkCaller) Granularity(bulkcaller bulk.BulkCaller, opts *b
 		*out0 = *abi.ConvertType(out[0], new(*big.Int)).(**big.Int)
 
 		return nil
+	}
+
+	__request, __packErr := _ERC777.contract.GenRequestWithError(opts, "granularity")
+	if __packErr != nil {
+		// the request is not appended to bulkcaller, so the error will not be overwritten when executing
+		*__err = __packErr
+
+		return out0, __err
+
 	}
 
 	bulkcaller.Customer().ContractCall(__request, opts.EpochNumber, outDecoder, __err)
@@ -417,7 +442,6 @@ func (_ERC777 *ERC777BulkCaller) IsOperatorFor(bulkcaller bulk.BulkCaller, opts 
 	if opts == nil {
 		opts = new(bind.CallOpts)
 	}
-	__request := _ERC777.contract.GenRequest(opts, "isOperatorFor", operator, tokenHolder)
 
 	out0 := new(bool)
 
@@ -433,6 +457,15 @@ func (_ERC777 *ERC777BulkCaller) IsOperatorFor(bulkcaller bulk.BulkCaller, opts 
 		*out0 = *abi.ConvertType(out[0], new(bool)).(*bool)
 
 		return nil
+	}
+
+	__request, __packErr := _ERC777.contract.GenRequestWithError(opts, "isOperatorFor", operator, tokenHolder)
+	if __packErr != nil {
+		// the request is not appended to bulkcaller, so the error will not be overwritten when executing
+		*__err = __packErr
+
+		return out0, __err
+
 	}
 
 	bulkcaller.Customer().ContractCall(__request, opts.EpochNumber, outDecoder, __err)
@@ -480,7 +513,6 @@ func (_ERC777 *ERC777BulkCaller) Name(bulkcaller bulk.BulkCaller, opts *bind.Cal
 	if opts == nil {
 		opts = new(bind.CallOpts)
 	}
-	__request := _ERC777.contract.GenRequest(opts, "name")
 
 	out0 := new(string)
 
@@ -496,6 +528,15 @@ func (_ERC777 *ERC777BulkCaller) Name(bulkcaller bulk.BulkCaller, opts *bind.Cal
 		*out0 = *abi.ConvertType(out[0], new(string)).(*string)
 
 		return nil
+	}
+
+	__request, __packErr := _ERC777.contract.GenRequestWithError(opts, "name")
+	if __packErr != nil {
+		// the request is not appended to bulkcaller, so the error will not be overwritten when executing
+		*__err = __packErr
+
+		return out0, __err
+
 	}
 
 	bulkcaller.Customer().ContractCall(__request, opts.EpochNumber, outDecoder, __err)
@@ -543,7 +584,6 @@ func (_ERC777 *ERC777BulkCaller) Symbol(bulkcaller bulk.BulkCaller, opts *bind.C
 	if opts == nil {
 		opts = new(bind.CallOpts)
 	}
-	__request := _ERC777.contract.GenRequest(opts, "symbol")
 
 	out0 := new(string)
 
@@ -559,6 +599,15 @@ func (_ERC777 *ERC777BulkCaller) Symbol(bulkcaller bulk.BulkCaller, opts *bind.C
 		*out0 = *abi.ConvertType(out[0], new(string)).(*string)
 
 		return nil
+	}
+
+	__request, __packErr := _ERC777.contract.GenRequestWithError(opts, "symbol")
+	if __packErr != nil {
+		// the request is not appended to bulkcaller, so the error will not be overwritten when executing
+		*__err = __packErr
+
+		return out0, __err
+
 	}
 
 	bulkcaller.Customer().ContractCall(__request, opts.EpochNumber, outDecoder, __err)
@@ -606,7 +655,6 @@ func (_ERC777 *ERC777BulkCaller) TotalSupply(bulkcaller bulk.BulkCaller, opts *b
 	if opts == nil {
 		opts = new(bind.CallOpts)
 	}
-	__request := _ERC777.contract.GenRequest(opts, "totalSupply")
 
 	out0 := new(*big.Int)
 
@@ -622,6 +670,15 @@ func (_ERC777 *ERC777BulkCaller) TotalSupply(bulkcaller bulk.BulkCaller, opts *b
 		*out0 = *abi.ConvertType(out[0], new(*big.Int)).(**big.Int)
 
 		return nil
+	}
+
+	__request, __packErr := _ERC777.contract.GenRequestWithError(opts, "totalSupply")
+	if __packErr != nil {
+		// the request is not appended to bulkcaller, so the error will not be overwritten when executing
+		*__err = __packErr
+
+		return out0, __err
+
 	}
 
 	bulkcaller.Customer().ContractCall(__request, opts.EpochNumber, outDecoder, __err)
@@ -653,9 +710,19 @@ func (_ERC777 *ERC777Transactor) AuthorizeOperator(opts *bind.TransactOpts, oper
 
 // AuthorizeOperator is a paid mutator transaction binding the contract method 0x959b8c3f.
 //
+// Deprecated: the error of packing params is ignored. Use AuthorizeOperatorWithError instead.
+//
 // Solidity: function authorizeOperator(address operator) returns()
 func (_ERC777 *ERC777BulkTransactor) AuthorizeOperator(opts *bind.TransactOpts, operator common.Address) types.UnsignedTransaction {
 	return _ERC777.contract.GenUnsignedTransaction(opts, "authorizeOperator", operator)
+}
+
+// AuthorizeOperatorWithError is a paid mutator transaction binding the contract method 0x959b8c3f.
+// It returns error if failed to pack params.
+//
+// Solidity: function authorizeOperator(address operator) returns()
+func (_ERC777 *ERC777BulkTransactor) AuthorizeOperatorWithError(opts *bind.TransactOpts, operator common.Address) (types.UnsignedTransaction, error) {
+	return _ERC777.contract.GenUnsignedTransactionWithError(opts, "authorizeOperator", operator)
 }
 
 // AuthorizeOperator is a paid mutator transaction binding the contract method 0x959b8c3f.
@@ -681,9 +748,19 @@ func (_ERC777 *ERC777Transactor) Burn(opts *bind.TransactOpts, amount *big.Int, 
 
 // Burn is a paid mutator transaction binding the contract method 0xfe9d9303.
 //
+// Deprecated: the error of packing params is ignored. Use BurnWithError instead.
+//
 // Solidity: function burn(uint256 amount, bytes data) returns()
 func (_ERC777 *ERC777BulkTransactor) Burn(opts *bind.TransactOpts, amount *big.Int, data []byte) types.UnsignedTransaction {
 	return _ERC777.contract.GenUnsignedTransaction(opts, "burn", amount, data)
+}
+
+// BurnWithError is a paid mutator transaction binding the contract method 0xfe9d9303.
+// It returns error if failed to pack params.
+//
+// Solidity: function burn(uint256 amount, bytes data) returns()
+func (_ERC777 *ERC777BulkTransactor) BurnWithError(opts *bind.TransactOpts, amount *big.Int, data []byte) (types.UnsignedTransaction, error) {
+	return _ERC777.contract.GenUnsignedTransactionWithError(opts, "burn", amount, data)
 }
 
 // Burn is a paid mutator transaction binding the contract method 0xfe9d9303.
@@ -709,9 +786,19 @@ func (_ERC777 *ERC777Transactor) OperatorBurn(opts *bind.TransactOpts, account c
 
 // OperatorBurn is a paid mutator transaction binding the contract method 0xfc673c4f.
 //
+// Deprecated: the error of packing params is ignored. Use OperatorBurnWithError instead.
+//
 // Solidity: function operatorBurn(address account, uint256 amount, bytes data, bytes operatorData) returns()
 func (_ERC777 *ERC777BulkTransactor) OperatorBurn(opts *bind.TransactOpts, account common.Address, amount *big.Int, data []byte, operatorData []byte) types.UnsignedTransaction {
 	return _ERC777.contract.GenUnsignedTransaction(opts, "operatorBurn", account, amount, data, operatorData)
+}
+
+// OperatorBurnWithError is a paid mutator transaction binding the contract method 0xfc673c4f.
+// It returns error if failed to pack params.
+//
+// Solidity: function operatorBurn(address account, uint256 amount, bytes data, bytes operatorData) returns()
+func (_ERC777 *ERC777BulkTransactor) OperatorBurnWithError(opts *bind.TransactOpts, account common.Address, amount *big.Int, data []byte, operatorData []byte) (types.UnsignedTransaction, error) {
+	return _ERC777.contract.GenUnsignedTransactionWithError(opts, "operatorBurn", account, amount, data, operatorData)
 }
 
 // OperatorBurn is a paid mutator transaction binding the contract method 0xfc673c4f.
@@ -737,9 +824,19 @@ func (_ERC777 *ERC777Transactor) OperatorSend(opts *bind.TransactOpts, sender co
 
 // OperatorSend is a paid mutator transaction binding the contract method 0x62ad1b83.
 //
+// Deprecated: the error of packing params is ignored. Use OperatorSendWithError instead.
+//
 // Solidity: function operatorSend(address sender, address recipient, uint256 amount, bytes data, bytes operatorData) returns()
 func (_ERC777 *ERC777BulkTransactor) OperatorSend(opts *bind.TransactOpts, sender common.Address, recipient common.Address, amount *big.Int, data []byte, operatorData []byte) types.UnsignedTransaction {
 	return _ERC777.contract.GenUnsignedTransaction(opts, "operatorSend", sender, recipient, amount, data, operatorData)
+}
+
+// OperatorSendWithError is a paid mutator transaction binding the contract method 0x62ad1b83.
+// It returns error if failed to pack params.
+//
+// Solidity: function operatorSend(address sender, address recipient, uint256 amount, bytes data, bytes operatorData) returns()
+func (_ERC777 *ERC777BulkTransactor) OperatorSendWithError(opts *bind.TransactOpts, sender common.Address, recipient common.Address, amount *big.Int, data []byte, operatorData []byte) (types.UnsignedTransaction, error) {
+	return _ERC777.contract.GenUnsignedTransactionWithError(opts, "operatorSend", sender, recipient, amount, data, operatorData)
 }
 
 // OperatorSend is a paid mutator transaction binding the contract method 0x62ad1b83.
@@ -765,9 +862,19 @@ func (_ERC777 *ERC777Transactor) RevokeOperator(opts *bind.TransactOpts, operato
 
 // RevokeOperator is a paid mutator transaction binding the contract method 0xfad8b32a.
 //
+// Deprecated: the error of packing params is ignored. Use RevokeOperatorWithError instead.
+//
 // Solidity: function revokeOperator(address operator) returns()
 func (_ERC777 *ERC777BulkTransactor) RevokeOperator(opts *bind.TransactOpts, operator common.Address) types.UnsignedTransaction {
 	return _ERC777.contract.GenUnsignedTransaction(opts, "revokeOperator", operator)
+}
+
+// RevokeOperatorWithError is a paid mutator transaction binding the contract method 0xfad8b32a.
+// It returns error if failed to pack params.
+//
+// Solidity: function revokeOperator(address operator) returns()
+func (_ERC777 *ERC777BulkTransactor) RevokeOperatorWithError(opts *bind.TransactOpts, operator common.Address) (types.UnsignedTransaction, error) {
+	return _ERC777.contract.GenUnsignedTransactionWithError(opts, "revokeOperator", operator)
 }
 
 // RevokeOperator is a paid mutator transaction binding the contract method 0xfad8b32a.
@@ -793,9 +900,19 @@ func (_ERC777 *ERC777Transactor) Send(opts *bind.TransactOpts, recipient common.
 
 // Send is a paid mutator transaction binding the contract method 0x9bd9bbc6.
 //
+// Deprecated: the error of packing params is ignored. Use SendWithError instead.
+//
 // Solidity: function send(address recipient, uint256 amount, bytes data) returns()
 func (_ERC777 *ERC777BulkTransactor) Send(opts *bind.TransactOpts, recipient common.Address, amount *big.Int, data []byte) types.UnsignedTransaction {
 	return _ERC777.contract.GenUnsignedTransaction(opts, "send", recipient, amount, data)
+}
+
+// SendWithError is a paid mutator transaction binding the contract method 0x9bd9bbc6.
+// It returns error if failed to pack params.
+//
+// Solidity: function send(address recipient, uint256 amount, bytes data) returns()
+func (_ERC777 *ERC777BulkTransactor) SendWithError(opts *bind.TransactOpts, recipient common.Address, amount *big.Int, data []byte) (types.UnsignedTransaction, error) {
+	return _ERC777.contract.GenUnsignedTransactionWithError(opts, "send", recipient, amount, data)
 }
 
 // Send is a paid mutator transaction binding the contract method 0x9bd9bbc6.

@@ -239,6 +239,7 @@ func main() {
 ### Batch transacting with an Conflux contract
 1. New `BulkSender`
 2. There is a struct called `XXXBulkTransactor` *(XXX means your contract name)* for bulk send contract transactions in contract binding struct
+   - Use `XXXBulkTransactor.YourContractMethodWithError` to create the unsigned transaction and check the returned error before appending it to `BulkSender`. The methods without `WithError` suffix are deprecated because they ignore the error of packing params.
 3. `BulkSender.SignAndSend` to send requests. The transaction hashes and errors will be returned. All of them are slice with the same length of appended transactions.
 4. `BulkSender.Clear` to clear request cache for new bulk send action.
 

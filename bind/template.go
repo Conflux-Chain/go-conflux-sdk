@@ -50,6 +50,10 @@ type tmplMethod struct {
 	Original   abi.Method // Original method as parsed by the abi package
 	Normalized abi.Method // Normalized version of the parsed method (capitalized names, non-anonymous args/returns)
 	Structured bool       // Whether the returns should be accumulated into a struct
+
+	// WithErrorName is the name of the bulk transactor method which returns the error of packing params.
+	// It's only available for transact methods.
+	WithErrorName string
 }
 
 // tmplEvent is a wrapper around an abi.Event that contains a few preprocessed
@@ -114,6 +118,7 @@ var (
 	_ = common.Big1
 	_ = ethtypes.BloomLookup
 	_ = event.NewSubscription
+	_ = bulk.NewBulkCaller
 )
 
 {{$structs := .Structs}}
@@ -142,16 +147,24 @@ var (
 		var {{.Type}}Bin = "0x{{.InputBin}}"
 
 		// Deploy{{.Type}} deploys a new Conflux contract, binding an instance of {{.Type}} to it.
-		func Deploy{{.Type}}(auth *bind.TransactOpts, backend bind.ContractBackend {{range .Constructor.Inputs}}, {{.Name}} {{bindtype .Type $structs}}{{end}}) (*types.UnsignedTransaction, *types.Hash, *{{.Type}}, error) {
+		{{- if .Libraries}}
+		// The libraries it depends on must be deployed first, and their addresses are used to link the bytecode.
+		{{- end}}
+		func Deploy{{.Type}}(auth *bind.TransactOpts, backend bind.ContractBackend {{range $pattern, $name := .Libraries}}, {{decapitalise $name}}Addr types.Address{{end}} {{range .Constructor.Inputs}}, {{.Name}} {{bindtype .Type $structs}}{{end}}) (*types.UnsignedTransaction, *types.Hash, *{{.Type}}, error) {
 		  parsed, err := abi.JSON(strings.NewReader({{.Type}}ABI))
 		  if err != nil {
 		    return nil, nil, nil, err
 		  }
+		  {{if .Libraries}}
+		  linkedBin := {{.Type}}Bin
 		  {{range $pattern, $name := .Libraries}}
-			{{decapitalise $name}}Addr, _, _, _ := Deploy{{capitalise $name}}(auth, backend)
-			{{$contract.Type}}Bin = strings.Replace({{$contract.Type}}Bin, "__${{$pattern}}$__", {{decapitalise $name}}Addr.String()[2:], -1)
+		  linkedBin, err = bind.LinkLibrary(linkedBin, "{{$pattern}}", {{decapitalise $name}}Addr)
+		  if err != nil {
+		    return nil, nil, nil, err
+		  }
 		  {{end}}
-		  tx, hash, contract, err := bind.DeployContract(auth, parsed, common.FromHex({{.Type}}Bin), backend {{range .Constructor.Inputs}}, {{.Name}}{{end}})
+		  {{end}}
+		  tx, hash, contract, err := bind.DeployContract(auth, parsed, common.FromHex({{if .Libraries}}linkedBin{{else}}{{.Type}}Bin{{end}}), backend {{range .Constructor.Inputs}}, {{.Name}}{{end}})
 		  if err != nil {
 		    return nil, nil, nil, err
 		  }
@@ -366,8 +379,6 @@ var (
 			if opts == nil {
 				opts = new(bind.CallOpts)
 			}
-			__request := _{{$contract.Type}}.contract.GenRequest(opts, "{{.Original.Name}}" {{range .Normalized.Inputs}}, {{.Name}}{{end}})
-
 			{{if .Structured}}
 			outstruct := new(struct{ {{range .Normalized.Outputs}} {{.Name}} {{bindtype .Type $structs}}; {{end}} })
 			{{else}}
@@ -393,6 +404,17 @@ var (
 				return nil
 			}
 			
+
+			__request, __packErr := _{{$contract.Type}}.contract.GenRequestWithError(opts, "{{.Original.Name}}" {{range .Normalized.Inputs}}, {{.Name}}{{end}})
+			if __packErr != nil {
+				// the request is not appended to bulkcaller, so the error will not be overwritten when executing
+				*__err = __packErr
+				{{if .Structured}}
+				return outstruct, __err
+				{{else}}
+				return {{range $i, $t := .Normalized.Outputs}} out{{$i}},{{end}} __err
+				{{end}}
+			}
 
 			bulkcaller.Customer().ContractCall(__request, opts.EpochNumber, outDecoder, __err)
 			{{if .Structured}}
@@ -431,9 +453,19 @@ var (
 
 		// {{.Normalized.Name}} is a paid mutator transaction binding the contract method 0x{{printf "%x" .Original.ID}}.
 		//
+		// Deprecated: the error of packing params is ignored. Use {{.WithErrorName}} instead.
+		//
 		// Solidity: {{.Original.String}}
 		func (_{{$contract.Type}} *{{$contract.Type}}BulkTransactor) {{.Normalized.Name}}(opts *bind.TransactOpts {{range .Normalized.Inputs}}, {{.Name}} {{bindtype .Type $structs}} {{end}}) types.UnsignedTransaction {
 			return _{{$contract.Type}}.contract.GenUnsignedTransaction(opts, "{{.Original.Name}}" {{range .Normalized.Inputs}}, {{.Name}}{{end}})
+		}
+
+		// {{.WithErrorName}} is a paid mutator transaction binding the contract method 0x{{printf "%x" .Original.ID}}.
+		// It returns error if failed to pack params.
+		//
+		// Solidity: {{.Original.String}}
+		func (_{{$contract.Type}} *{{$contract.Type}}BulkTransactor) {{.WithErrorName}}(opts *bind.TransactOpts {{range .Normalized.Inputs}}, {{.Name}} {{bindtype .Type $structs}} {{end}}) (types.UnsignedTransaction, error) {
+			return _{{$contract.Type}}.contract.GenUnsignedTransactionWithError(opts, "{{.Original.Name}}" {{range .Normalized.Inputs}}, {{.Name}}{{end}})
 		}
 
 		// {{.Normalized.Name}} is a paid mutator transaction binding the contract method 0x{{printf "%x" .Original.ID}}.

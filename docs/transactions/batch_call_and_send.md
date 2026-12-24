@@ -97,9 +97,13 @@ for i := 0; i < len(hashes); i++ {
 4. `BulkSender.Clear` to clear request cache for new bulk send action.
 
 ```golang
-bulkSender.
-AppendTransaction(mTokenBulkSender.Transfer(nil, tos[1].MustGetCommonAddress(), big.NewIn(1))).
-AppendTransaction(mTokenBulkSender.Transfer(nil, tos[2].MustGetCommonAddress(), big.NewIn(2))).
+for i := 1; i <= 2; i++ {
+    tx, err := mTokenBulkSender.TransferWithError(nil, tos[i].MustGetCommonAddress(), big.NewInt(int64(i)))
+    if err != nil {
+        // handle error
+    }
+    bulkSender.AppendTransaction(&tx)
+}
 
 if err := bulkSender.PopulateTransactions(); err != nil {
     // handle error

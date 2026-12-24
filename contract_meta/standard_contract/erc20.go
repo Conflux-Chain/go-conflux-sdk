@@ -28,6 +28,7 @@ var (
 	_ = common.Big1
 	_ = ethtypes.BloomLookup
 	_ = event.NewSubscription
+	_ = bulk.NewBulkCaller
 )
 
 // ERC20ABI is the input ABI used to generate the binding from.
@@ -228,7 +229,6 @@ func (_ERC20 *ERC20BulkCaller) Allowance(bulkcaller bulk.BulkCaller, opts *bind.
 	if opts == nil {
 		opts = new(bind.CallOpts)
 	}
-	__request := _ERC20.contract.GenRequest(opts, "allowance", owner, spender)
 
 	out0 := new(*big.Int)
 
@@ -244,6 +244,15 @@ func (_ERC20 *ERC20BulkCaller) Allowance(bulkcaller bulk.BulkCaller, opts *bind.
 		*out0 = *abi.ConvertType(out[0], new(*big.Int)).(**big.Int)
 
 		return nil
+	}
+
+	__request, __packErr := _ERC20.contract.GenRequestWithError(opts, "allowance", owner, spender)
+	if __packErr != nil {
+		// the request is not appended to bulkcaller, so the error will not be overwritten when executing
+		*__err = __packErr
+
+		return out0, __err
+
 	}
 
 	bulkcaller.Customer().ContractCall(__request, opts.EpochNumber, outDecoder, __err)
@@ -291,7 +300,6 @@ func (_ERC20 *ERC20BulkCaller) BalanceOf(bulkcaller bulk.BulkCaller, opts *bind.
 	if opts == nil {
 		opts = new(bind.CallOpts)
 	}
-	__request := _ERC20.contract.GenRequest(opts, "balanceOf", account)
 
 	out0 := new(*big.Int)
 
@@ -307,6 +315,15 @@ func (_ERC20 *ERC20BulkCaller) BalanceOf(bulkcaller bulk.BulkCaller, opts *bind.
 		*out0 = *abi.ConvertType(out[0], new(*big.Int)).(**big.Int)
 
 		return nil
+	}
+
+	__request, __packErr := _ERC20.contract.GenRequestWithError(opts, "balanceOf", account)
+	if __packErr != nil {
+		// the request is not appended to bulkcaller, so the error will not be overwritten when executing
+		*__err = __packErr
+
+		return out0, __err
+
 	}
 
 	bulkcaller.Customer().ContractCall(__request, opts.EpochNumber, outDecoder, __err)
@@ -354,7 +371,6 @@ func (_ERC20 *ERC20BulkCaller) TotalSupply(bulkcaller bulk.BulkCaller, opts *bin
 	if opts == nil {
 		opts = new(bind.CallOpts)
 	}
-	__request := _ERC20.contract.GenRequest(opts, "totalSupply")
 
 	out0 := new(*big.Int)
 
@@ -370,6 +386,15 @@ func (_ERC20 *ERC20BulkCaller) TotalSupply(bulkcaller bulk.BulkCaller, opts *bin
 		*out0 = *abi.ConvertType(out[0], new(*big.Int)).(**big.Int)
 
 		return nil
+	}
+
+	__request, __packErr := _ERC20.contract.GenRequestWithError(opts, "totalSupply")
+	if __packErr != nil {
+		// the request is not appended to bulkcaller, so the error will not be overwritten when executing
+		*__err = __packErr
+
+		return out0, __err
+
 	}
 
 	bulkcaller.Customer().ContractCall(__request, opts.EpochNumber, outDecoder, __err)
@@ -401,9 +426,19 @@ func (_ERC20 *ERC20Transactor) Approve(opts *bind.TransactOpts, spender common.A
 
 // Approve is a paid mutator transaction binding the contract method 0x095ea7b3.
 //
+// Deprecated: the error of packing params is ignored. Use ApproveWithError instead.
+//
 // Solidity: function approve(address spender, uint256 amount) returns(bool)
 func (_ERC20 *ERC20BulkTransactor) Approve(opts *bind.TransactOpts, spender common.Address, amount *big.Int) types.UnsignedTransaction {
 	return _ERC20.contract.GenUnsignedTransaction(opts, "approve", spender, amount)
+}
+
+// ApproveWithError is a paid mutator transaction binding the contract method 0x095ea7b3.
+// It returns error if failed to pack params.
+//
+// Solidity: function approve(address spender, uint256 amount) returns(bool)
+func (_ERC20 *ERC20BulkTransactor) ApproveWithError(opts *bind.TransactOpts, spender common.Address, amount *big.Int) (types.UnsignedTransaction, error) {
+	return _ERC20.contract.GenUnsignedTransactionWithError(opts, "approve", spender, amount)
 }
 
 // Approve is a paid mutator transaction binding the contract method 0x095ea7b3.
@@ -429,9 +464,19 @@ func (_ERC20 *ERC20Transactor) Transfer(opts *bind.TransactOpts, recipient commo
 
 // Transfer is a paid mutator transaction binding the contract method 0xa9059cbb.
 //
+// Deprecated: the error of packing params is ignored. Use TransferWithError instead.
+//
 // Solidity: function transfer(address recipient, uint256 amount) returns(bool)
 func (_ERC20 *ERC20BulkTransactor) Transfer(opts *bind.TransactOpts, recipient common.Address, amount *big.Int) types.UnsignedTransaction {
 	return _ERC20.contract.GenUnsignedTransaction(opts, "transfer", recipient, amount)
+}
+
+// TransferWithError is a paid mutator transaction binding the contract method 0xa9059cbb.
+// It returns error if failed to pack params.
+//
+// Solidity: function transfer(address recipient, uint256 amount) returns(bool)
+func (_ERC20 *ERC20BulkTransactor) TransferWithError(opts *bind.TransactOpts, recipient common.Address, amount *big.Int) (types.UnsignedTransaction, error) {
+	return _ERC20.contract.GenUnsignedTransactionWithError(opts, "transfer", recipient, amount)
 }
 
 // Transfer is a paid mutator transaction binding the contract method 0xa9059cbb.
@@ -457,9 +502,19 @@ func (_ERC20 *ERC20Transactor) TransferFrom(opts *bind.TransactOpts, sender comm
 
 // TransferFrom is a paid mutator transaction binding the contract method 0x23b872dd.
 //
+// Deprecated: the error of packing params is ignored. Use TransferFromWithError instead.
+//
 // Solidity: function transferFrom(address sender, address recipient, uint256 amount) returns(bool)
 func (_ERC20 *ERC20BulkTransactor) TransferFrom(opts *bind.TransactOpts, sender common.Address, recipient common.Address, amount *big.Int) types.UnsignedTransaction {
 	return _ERC20.contract.GenUnsignedTransaction(opts, "transferFrom", sender, recipient, amount)
+}
+
+// TransferFromWithError is a paid mutator transaction binding the contract method 0x23b872dd.
+// It returns error if failed to pack params.
+//
+// Solidity: function transferFrom(address sender, address recipient, uint256 amount) returns(bool)
+func (_ERC20 *ERC20BulkTransactor) TransferFromWithError(opts *bind.TransactOpts, sender common.Address, recipient common.Address, amount *big.Int) (types.UnsignedTransaction, error) {
+	return _ERC20.contract.GenUnsignedTransactionWithError(opts, "transferFrom", sender, recipient, amount)
 }
 
 // TransferFrom is a paid mutator transaction binding the contract method 0x23b872dd.
