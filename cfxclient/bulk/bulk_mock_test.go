@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math/big"
+	"strings"
 	"testing"
 
 	sdk "github.com/Conflux-Chain/go-conflux-sdk"
@@ -91,9 +92,20 @@ func TestBulkCallerErrorOfEachRequest(t *testing.T) {
 
 func TestBulkSenderNonceOfAddressAliases(t *testing.T) {
 	node := mockrpc.New(t, 1029, 1029)
-	node.Return("cfx_getNextNonce", "0x7")
-	node.Return("txpool_nextNonce", "0x7")
-	node.Return("cfx_getAccountPendingTransactions", map[string]interface{}{"pendingCount": "0x0", "pendingTransactions": []string{}})
+	// the node rejects addresses of other networks
+	requests := make(map[string]int)
+	respond := func(method string, result interface{}) {
+		node.Handle(method, func(params []json.RawMessage) (interface{}, error) {
+			requests[method]++
+			if !strings.HasPrefix(string(params[0]), `"cfx:`) {
+				return nil, errors.New("invalid network")
+			}
+			return result, nil
+		})
+	}
+	respond("cfx_getNextNonce", "0x7")
+	respond("txpool_nextNonce", "0x7")
+	respond("cfx_getAccountPendingTransactions", map[string]interface{}{"pendingCount": "0x0", "pendingTransactions": []string{}})
 	client := sdk.MustNewClient(node.URL)
 	am := sdk.NewPrivatekeyAccountManager([]string{"0x0101010101010101010101010101010101010101010101010101010101010101"}, 1029)
 	client.SetAccountManager(am)
@@ -127,6 +139,9 @@ func TestBulkSenderNonceOfAddressAliases(t *testing.T) {
 			nonces = append(nonces, tx.Nonce.ToInt().Uint64())
 		}
 		assert.Equal(t, []uint64{7, 8, 9, 10}, nonces)
+		assert.Equal(t, 1, requests["cfx_getNextNonce"])
+		assert.Equal(t, 1, requests["txpool_nextNonce"])
+		requests = make(map[string]int)
 	}
 }
 

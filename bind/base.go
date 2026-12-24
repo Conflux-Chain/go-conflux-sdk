@@ -183,11 +183,21 @@ func (c *BoundContract) GenRequest(opts *CallOpts, method string, params ...inte
 
 // GenRequestWithError creates a call request of the contract method, and returns error if failed to pack params.
 func (c *BoundContract) GenRequestWithError(opts *CallOpts, method string, params ...interface{}) (types.CallRequest, error) {
-	input, err := c.abi.Pack(method, params...)
+	input, err := c.packMethod(method, params...)
 	if err != nil {
-		return types.CallRequest{}, errors.Wrapf(err, "failed to pack params of method %v", method)
+		return types.CallRequest{}, err
 	}
 	return c.newCallRequest(opts, input), nil
+}
+
+// packMethod packs the params of the contract method. The empty name is rejected because abi.Pack regards it as the
+// constructor and returns the data without method selector.
+func (c *BoundContract) packMethod(method string, params ...interface{}) ([]byte, error) {
+	if method == "" {
+		return nil, errors.New("method name is empty")
+	}
+	input, err := c.abi.Pack(method, params...)
+	return input, errors.Wrapf(err, "failed to pack params of method %v", method)
 }
 
 func (c *BoundContract) newCallRequest(opts *CallOpts, input []byte) types.CallRequest {
@@ -272,9 +282,9 @@ func (c *BoundContract) GenUnsignedTransaction(opts *TransactOpts, method string
 // GenUnsignedTransactionWithError creates an unsigned transaction which invokes the contract method,
 // and returns error if failed to pack params.
 func (c *BoundContract) GenUnsignedTransactionWithError(opts *TransactOpts, method string, params ...interface{}) (types.UnsignedTransaction, error) {
-	input, err := c.abi.Pack(method, params...)
+	input, err := c.packMethod(method, params...)
 	if err != nil {
-		return types.UnsignedTransaction{}, errors.Wrapf(err, "failed to pack params of method %v", method)
+		return types.UnsignedTransaction{}, err
 	}
 	return c.newUnsignedTransaction(opts, input), nil
 }

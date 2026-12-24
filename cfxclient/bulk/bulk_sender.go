@@ -50,6 +50,7 @@ func (b *BulkSender) PopulateTransactions(nonceSource types.NonceType) ([]*types
 		if utx.From == nil {
 			utx.From = defaultAccount
 		}
+		// complete the network before requesting nonces, the node may reject the address without network
 		if err := utx.From.CompleteByNetworkID(networkId); err != nil {
 			return nil, errors.Wrapf(err, "invalid from address of the %vth transaction", i)
 		}
@@ -200,6 +201,7 @@ func (b *BulkSender) gatherInitNextNonces(nonceSource types.NonceType) (map[stri
 		if isUserCached[user] {
 			continue
 		}
+		isUserCached[user] = true
 		poolNextNonces[user], poolNextNonceErrs[user] = bulkCaller.Txpool().NextNonce(*utx.From)
 		nextNonces[user], nextNonceErrs[user] = bulkCaller.GetNextNonce(*utx.From)
 	}
