@@ -40,8 +40,15 @@ type tmplContract struct {
 	Fallback    *tmplMethod            // Additional special fallback function
 	Receive     *tmplMethod            // Additional special receive function
 	Events      map[string]*tmplEvent  // Contract events accessors
-	Libraries   map[string]string      // Same as tmplData, but filtered to only keep what the contract needs
+	Libraries   []*tmplLibrary         // Libraries which the contract depends on, sorted by name
 	Library     bool                   // Indicator whether the contract is a library
+}
+
+// tmplLibrary is a library which a contract depends on.
+type tmplLibrary struct {
+	Pattern string // Link pattern in the bytecode
+	Name    string // Type name of the library
+	Param   string // Name of the deploy function param for the library address, unique among the params
 }
 
 // tmplMethod is a wrapper around an abi.Method that contains a few preprocessed
@@ -150,15 +157,15 @@ var (
 		{{- if .Libraries}}
 		// The libraries it depends on must be deployed first, and their addresses are used to link the bytecode.
 		{{- end}}
-		func Deploy{{.Type}}(auth *bind.TransactOpts, backend bind.ContractBackend {{range $pattern, $name := .Libraries}}, {{decapitalise $name}}Addr types.Address{{end}} {{range .Constructor.Inputs}}, {{.Name}} {{bindtype .Type $structs}}{{end}}) (*types.UnsignedTransaction, *types.Hash, *{{.Type}}, error) {
+		func Deploy{{.Type}}(auth *bind.TransactOpts, backend bind.ContractBackend {{range .Libraries}}, {{.Param}} types.Address{{end}} {{range .Constructor.Inputs}}, {{.Name}} {{bindtype .Type $structs}}{{end}}) (*types.UnsignedTransaction, *types.Hash, *{{.Type}}, error) {
 		  parsed, err := abi.JSON(strings.NewReader({{.Type}}ABI))
 		  if err != nil {
 		    return nil, nil, nil, err
 		  }
 		  {{if .Libraries}}
 		  __linkedBin := {{.Type}}Bin
-		  {{range $pattern, $name := .Libraries}}
-		  __linkedBin, err = bind.LinkLibrary(__linkedBin, "{{$pattern}}", {{decapitalise $name}}Addr)
+		  {{range .Libraries}}
+		  __linkedBin, err = bind.LinkLibrary(__linkedBin, "{{.Pattern}}", {{.Param}})
 		  if err != nil {
 		    return nil, nil, nil, err
 		  }

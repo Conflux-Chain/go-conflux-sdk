@@ -32,6 +32,12 @@ func TestGenWithErrorWhenPackFails(t *testing.T) {
 		assert.Error(t, err)
 	}
 
+	// abi.Pack regards the empty name as constructor
+	_, err = contract.GenUnsignedTransactionWithError(opts, "")
+	assert.ErrorContains(t, err, "empty")
+	_, err = contract.GenRequestWithError(nil, "")
+	assert.ErrorContains(t, err, "empty")
+
 	tx, err := contract.GenUnsignedTransactionWithError(opts, "deposit", big.NewInt(1))
 	assert.NoError(t, err)
 	assert.Len(t, tx.Data, 4+32)
@@ -88,9 +94,16 @@ func TestGeneratedCodeCompiles(t *testing.T) {
 		"linked": generate("linked", []string{"Main", "LibA", "LibB"}, []string{mainABI, libABI, libABI},
 			[]string{"60__$" + patternA + "$__61__$" + patternB + "$__", "6080", "6080"},
 			map[string]string{patternA: "LibA", patternB: "LibB"}),
+		// the patterns are swapped, and a constructor param has the same name as the one of library
+		"moved": generate("moved", []string{"Main", "LibA", "LibB"}, []string{strings.Replace(mainABI, "owner", "libAAddr", 1), libABI, libABI},
+			[]string{"60__$" + patternA + "$__61__$" + patternB + "$__", "6080", "6080"},
+			map[string]string{patternA: "LibB", patternB: "LibA"}),
 		"nocall": generate("nocall", []string{"Main"}, []string{depositABI}, []string{"6080"}, nil),
 	}
 	assert.Contains(t, codes["linked"], "libAAddr types.Address, libBAddr types.Address, owner common.Address")
+	assert.Contains(t, codes["moved"], "libAAddr0 types.Address, libBAddr types.Address, libAAddr common.Address")
+	assert.Contains(t, codes["moved"], `"`+patternB+`", libAAddr0)`)
+	assert.Contains(t, codes["moved"], `"`+patternA+`", libBAddr)`)
 	assert.Contains(t, codes["linked"], "FWithError0(")
 	for _, code := range codes {
 		assert.Contains(t, code, "bind.DecodeBytecode(")
