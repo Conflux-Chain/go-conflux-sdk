@@ -50,6 +50,9 @@ func (b *BulkSender) PopulateTransactions(nonceSource types.NonceType) ([]*types
 		if utx.From == nil {
 			utx.From = defaultAccount
 		}
+		// complete the network before requesting nonces, the node may reject the address without network
+		utx.From.CompleteByNetworkID(networkId)
+		utx.To.CompleteByNetworkID(networkId)
 	}
 
 	estimateErrs, err := b.populateGasAndStorage()
@@ -67,9 +70,6 @@ func (b *BulkSender) PopulateTransactions(nonceSource types.NonceType) ([]*types
 		if estimateErrs != nil && (*estimateErrs)[i] != nil {
 			continue
 		}
-
-		utx.From.CompleteByNetworkID(networkId)
-		utx.To.CompleteByNetworkID(networkId)
 
 		if utx.ChainID == nil {
 			utx.ChainID = chainID
@@ -194,6 +194,7 @@ func (b *BulkSender) gatherInitNextNonces(nonceSource types.NonceType) (map[stri
 		if isUserCached[user] {
 			continue
 		}
+		isUserCached[user] = true
 		poolNextNonces[user], poolNextNonceErrs[user] = bulkCaller.Txpool().NextNonce(*utx.From)
 		nextNonces[user], nextNonceErrs[user] = bulkCaller.GetNextNonce(*utx.From)
 	}
