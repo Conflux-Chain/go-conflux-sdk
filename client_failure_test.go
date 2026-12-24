@@ -219,10 +219,14 @@ func TestRejectOtherNetwork(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Equal(t, 1, sent)
 
-	tx := newTxForSign(account)
-	tx.ChainID = types.NewUint(1029)
-	_, err = client.SendTransaction(tx)
-	assert.ErrorContains(t, err, "chain ID")
+	// the last one is 1 if it's truncated to 32 bits
+	var tx types.UnsignedTransaction
+	for _, chainID := range []uint64{1029, 1<<32 + 1} {
+		tx = newTxForSign(account)
+		tx.ChainID = types.NewUint(uint(chainID))
+		_, err = client.SendTransaction(tx)
+		assert.ErrorContains(t, err, "chain ID")
+	}
 	tx = newTxForSign(account)
 	tx.To = &mainnet
 	_, err = client.SendTransaction(tx)

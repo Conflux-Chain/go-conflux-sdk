@@ -815,8 +815,8 @@ func (client *Client) ApplyUnsignedTransactionDefault(tx *types.UnsignedTransact
 		if err := tx.To.CompleteByNetworkID(networkID); err != nil {
 			return errors.Wrap(err, "invalid to address")
 		}
-		if tx.ChainID != nil && uint32(*tx.ChainID) != chainID {
-			return errors.Errorf("chain ID mismatch, expect %v, actual %v", chainID, uint32(*tx.ChainID))
+		if tx.ChainID != nil && uint64(*tx.ChainID) != uint64(chainID) {
+			return errors.Errorf("chain ID mismatch, expect %v, actual %v", chainID, uint64(*tx.ChainID))
 		}
 
 		if tx.Nonce == nil {
