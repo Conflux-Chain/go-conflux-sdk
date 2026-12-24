@@ -267,6 +267,19 @@ func (m *AccountManager) Lock(address types.Address) error {
 	return m.ks.Lock(account.Address)
 }
 
+// checkSenderNetwork returns error if the network of the sender is specified and different from the one of account manager.
+func checkSenderNetwork(from types.Address, networkID uint32) error {
+	return errors.Wrap(from.CompleteByNetworkID(networkID), "invalid from address")
+}
+
+// sender returns the account to sign the transaction sent from the address.
+func (m *AccountManager) sender(from types.Address) (accounts.Account, error) {
+	if err := checkSenderNetwork(from, m.networkID); err != nil {
+		return emptyAccount, err
+	}
+	return m.account(from)
+}
+
 // SignTransaction signs tx and returns its RLP encoded data.
 func (m *AccountManager) SignTransaction(tx types.UnsignedTransaction) ([]byte, error) {
 	// tx.ApplyDefault()
@@ -274,7 +287,7 @@ func (m *AccountManager) SignTransaction(tx types.UnsignedTransaction) ([]byte, 
 		return nil, errors.New(errMsgFromAddressEmpty)
 	}
 
-	account, err := m.account(*tx.From)
+	account, err := m.sender(*tx.From)
 	if err != nil {
 		return nil, err
 	}
@@ -304,7 +317,7 @@ func (m *AccountManager) SignAndEcodeTransactionWithPassphrase(tx types.Unsigned
 		return nil, errors.New(errMsgFromAddressEmpty)
 	}
 
-	account, err := m.account(*tx.From)
+	account, err := m.sender(*tx.From)
 	if err != nil {
 		return nil, err
 	}
@@ -335,7 +348,7 @@ func (m *AccountManager) SignTransactionWithPassphrase(tx types.UnsignedTransact
 		return empty, errors.New(errMsgFromAddressEmpty)
 	}
 
-	account, err := m.account(*tx.From)
+	account, err := m.sender(*tx.From)
 	if err != nil {
 		return empty, err
 	}
@@ -366,7 +379,7 @@ func (m *AccountManager) Sign(tx types.UnsignedTransaction, passphrase string) (
 		return 0, nil, nil, errors.New(errMsgFromAddressEmpty)
 	}
 
-	account, err := m.account(*tx.From)
+	account, err := m.sender(*tx.From)
 	if account == emptyAccount {
 		return 0, nil, nil, err
 	}

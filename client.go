@@ -11,7 +11,6 @@ import (
 	"sync/atomic"
 
 	"math/big"
-	"reflect"
 	"time"
 
 	"github.com/Conflux-Chain/go-conflux-sdk/constants"
@@ -810,8 +809,15 @@ func (client *Client) ApplyUnsignedTransactionDefault(tx *types.UnsignedTransact
 				tx.From = defaultAccount
 			}
 		}
-		tx.From.CompleteByNetworkID(networkID)
-		tx.To.CompleteByNetworkID(networkID)
+		if err := tx.From.CompleteByNetworkID(networkID); err != nil {
+			return errors.Wrap(err, "invalid from address")
+		}
+		if err := tx.To.CompleteByNetworkID(networkID); err != nil {
+			return errors.Wrap(err, "invalid to address")
+		}
+		if tx.ChainID != nil && uint32(*tx.ChainID) != chainID {
+			return errors.Errorf("chain ID mismatch, expect %v, actual %v", chainID, uint32(*tx.ChainID))
+		}
 
 		if tx.Nonce == nil {
 			nonce, err := client.GetNextUsableNonce(*tx.From)
@@ -1114,133 +1120,102 @@ func (client *Client) GetEpochReceipts(epoch types.EpochOrBlockHash, include_eth
 
 // =======Batch=======
 
-// BatchGetTxByHashes requests transaction informations in bulk by txhashes
-func (client *Client) BatchGetTxByHashes(txhashes []types.Hash) (map[types.Hash]*types.Transaction, error) {
-	if len(txhashes) == 0 {
-		return make(map[types.Hash]*types.Transaction), nil
-	}
-
-	cache := make(map[types.Hash]*rpc.BatchElem)
-	for i := range txhashes {
-		if cache[txhashes[i]] == nil {
-			be := rpc.BatchElem{
-				Method: "cfx_getTransactionByHash",
-				Args:   []interface{}{txhashes[i]},
-				Result: &types.Transaction{},
-			}
-			cache[txhashes[i]] = &be
-		}
-	}
-
-	bes := make([]rpc.BatchElem, 0, len(cache))
-	for _, v := range cache {
-		bes = append(bes, *v)
-	}
-	// fmt.Printf("send BatchItems: %+v \n", bes)
+// batchCallAll sends all requests in a single batch, and returns error if any of them failed.
+func (client *Client) batchCallAll(bes []rpc.BatchElem) error {
 	if err := client.BatchCallRPC(bes); err != nil {
+		return err
+	}
+
+	var first *rpc.BatchElem
+	failed := 0
+	for i := range bes {
+		if bes[i].Error == nil {
+			continue
+		}
+		if first == nil {
+			first = &bes[i]
+		}
+		failed++
+	}
+	if first == nil {
+		return nil
+	}
+	return errors.WithMessagef(first.Error, "%v of %v requests in batch failed, the first one is %v with params %v",
+		failed, len(bes), first.Method, first.Args)
+}
+
+// batchGet requests the values of keys in a single batch, duplicated keys are requested once. The value is nil if node
+// responds null. It returns nil map and error if any request failed.
+func batchGet[K comparable, V any](client *Client, keys []K, method string, extraArgs ...interface{}) (map[K]*V, error) {
+	values := make(map[K]*V)
+	if len(keys) == 0 {
+		return values, nil
+	}
+
+	requested := make(map[K]bool)
+	uniqueKeys := make([]K, 0, len(keys))
+	bes := make([]rpc.BatchElem, 0, len(keys))
+	for _, key := range keys {
+		if requested[key] {
+			continue
+		}
+		requested[key] = true
+		uniqueKeys = append(uniqueKeys, key)
+		bes = append(bes, rpc.BatchElem{
+			Method: method,
+			Args:   append([]interface{}{key}, extraArgs...),
+			Result: new(*V),
+		})
+	}
+
+	if err := client.batchCallAll(bes); err != nil {
 		return nil, err
 	}
 
-	hashToTxMap := make(map[types.Hash]*types.Transaction)
-	for _, th := range txhashes {
-		be := cache[th]
-		if reflect.DeepEqual(be.Result, types.Transaction{}) {
-			hashToTxMap[th] = nil
-			continue
-		}
-		hashToTxMap[th] = be.Result.(*types.Transaction)
+	for i, key := range uniqueKeys {
+		values[key] = *bes[i].Result.(**V)
 	}
+	return values, nil
+}
 
-	return hashToTxMap, nil
+// batchGetBlockSummarys is same as batchGet, but the blocks not found are not in the result.
+func batchGetBlockSummarys[K comparable](client *Client, keys []K, method string) (map[K]*types.BlockSummary, error) {
+	blocks, err := batchGet[K, types.BlockSummary](client, keys, method, false)
+	for key, block := range blocks {
+		if block == nil {
+			delete(blocks, key)
+		}
+	}
+	return blocks, err
+}
+
+// BatchGetTxByHashes requests transaction informations in bulk by txhashes
+//
+// The value is nil if the transaction is not found. It returns nil map and error if any request failed, please use
+// bulk.BulkCaller to get the result and error of each request.
+func (client *Client) BatchGetTxByHashes(txhashes []types.Hash) (map[types.Hash]*types.Transaction, error) {
+	return batchGet[types.Hash, types.Transaction](client, txhashes, "cfx_getTransactionByHash")
 }
 
 // BatchGetBlockSummarys requests block summary informations in bulk by blockhashes
+//
+// The blocks not found are not in the result. It returns nil map and error if any request failed, please use
+// bulk.BulkCaller to get the result and error of each request.
 func (client *Client) BatchGetBlockSummarys(blockhashes []types.Hash) (map[types.Hash]*types.BlockSummary, error) {
-
-	if len(blockhashes) == 0 {
-		return make(map[types.Hash]*types.BlockSummary), nil
-	}
-
-	cache := make(map[types.Hash]*rpc.BatchElem)
-
-	for i := range blockhashes {
-		if cache[blockhashes[i]] == nil {
-			be := rpc.BatchElem{
-				Method: "cfx_getBlockByHash",
-				Args:   []interface{}{blockhashes[i], false},
-				Result: &types.BlockSummary{},
-			}
-			cache[blockhashes[i]] = &be
-		}
-	}
-
-	// generate bes
-	bes := make([]rpc.BatchElem, 0, len(cache))
-	for _, v := range cache {
-		bes = append(bes, *v)
-	}
-
-	if err := client.BatchCallRPC(bes); err != nil {
-		return nil, err
-	}
-
-	hashToBlocksummaryMap := make(map[types.Hash]*types.BlockSummary)
-
-	for _, bh := range blockhashes {
-		be := cache[bh]
-		if reflect.DeepEqual(be.Result, &types.BlockSummary{}) {
-			delete(hashToBlocksummaryMap, bh)
-			continue
-		}
-		hashToBlocksummaryMap[bh] = be.Result.(*types.BlockSummary)
-	}
-	return hashToBlocksummaryMap, nil
+	return batchGetBlockSummarys(client, blockhashes, "cfx_getBlockByHash")
 }
 
 // BatchGetBlockSummarysByNumber requests block summary informations in bulk by blocknumbers
+//
+// The blocks not found are not in the result. It returns nil map and error if any request failed, please use
+// bulk.BulkCaller to get the result and error of each request.
 func (client *Client) BatchGetBlockSummarysByNumber(blocknumbers []hexutil.Uint64) (map[hexutil.Uint64]*types.BlockSummary, error) {
-
-	if len(blocknumbers) == 0 {
-		return make(map[hexutil.Uint64]*types.BlockSummary), nil
-	}
-
-	cache := make(map[hexutil.Uint64]*rpc.BatchElem)
-
-	for i := range blocknumbers {
-		if cache[blocknumbers[i]] == nil {
-			be := rpc.BatchElem{
-				Method: "cfx_getBlockByBlockNumber",
-				Args:   []interface{}{blocknumbers[i], false},
-				Result: &types.BlockSummary{},
-			}
-			cache[blocknumbers[i]] = &be
-		}
-	}
-
-	// generate bes
-	bes := make([]rpc.BatchElem, 0, len(cache))
-	for _, v := range cache {
-		bes = append(bes, *v)
-	}
-
-	if err := client.BatchCallRPC(bes); err != nil {
-		return nil, err
-	}
-
-	numberToBlocksummaryMap := make(map[hexutil.Uint64]*types.BlockSummary)
-
-	for _, bn := range blocknumbers {
-		be := cache[bn]
-		if reflect.DeepEqual(be.Result, &types.BlockSummary{}) {
-			delete(numberToBlocksummaryMap, bn)
-			continue
-		}
-		numberToBlocksummaryMap[bn] = be.Result.(*types.BlockSummary)
-	}
-	return numberToBlocksummaryMap, nil
+	return batchGetBlockSummarys(client, blocknumbers, "cfx_getBlockByBlockNumber")
 }
 
 // BatchGetRawBlockConfirmationRisk requests raw confirmation risk informations in bulk by blockhashes
+//
+// It returns nil map and error if any request failed, because an unknown risk must not be missed.
 func (client *Client) BatchGetRawBlockConfirmationRisk(blockhashes []types.Hash) (map[types.Hash]*big.Int, error) {
 
 	if len(blockhashes) == 0 {
@@ -1266,15 +1241,9 @@ func (client *Client) BatchGetRawBlockConfirmationRisk(blockhashes []types.Hash)
 		bes = append(bes, *v)
 	}
 
-	if err := client.BatchCallRPC(bes); err != nil {
-		return nil, err
-	}
-
 	// the risk is unknown if failed to request, it must not be regarded as no risk
-	for _, be := range bes {
-		if be.Error != nil {
-			return nil, errors.Wrapf(be.Error, "failed to get confirmation risk of block %v", be.Args[0])
-		}
+	if err := client.batchCallAll(bes); err != nil {
+		return nil, err
 	}
 
 	// get block summary of blockhashes without risk
@@ -1318,6 +1287,8 @@ func (client *Client) BatchGetRawBlockConfirmationRisk(blockhashes []types.Hash)
 }
 
 // BatchGetBlockConfirmationRisk acquires confirmation risk informations in bulk by blockhashes
+//
+// It returns nil map and error if any request failed, because an unknown risk must not be missed.
 func (client *Client) BatchGetBlockConfirmationRisk(blockhashes []types.Hash) (map[types.Hash]*big.Float, error) {
 	hashToRiskMap, err := client.BatchGetRawBlockConfirmationRisk(blockhashes)
 	if err != nil {
@@ -1450,45 +1421,50 @@ func (client *Client) wrappedCallRPC(result interface{}, method string, args ...
 	return client.CallRPC(result, method, fmtedArgs...)
 }
 
+// genRPCParams completes the network of addresses in args. The trailing nil args are omitted to use the default values of
+// node, and the others are kept as null because params are positional.
 func (client *Client) genRPCParams(args ...interface{}) ([]interface{}, error) {
-	// fmt.Println("gen rpc params")
-	params := []interface{}{}
-	for i := range args {
-		// fmt.Printf("args %v:%v\n", i, args[i])
-		if !utils.IsNil(args[i]) {
-			// fmt.Printf("args %v:%v is not nil\n", i, args[i])
+	for len(args) > 0 && utils.IsNil(args[len(args)-1]) {
+		args = args[:len(args)-1]
+	}
 
-			networkID, err := client.GetNetworkID()
-			if err != nil {
-				return nil, errors.Wrap(err, "failed to get networkID")
-			}
-
-			if tmp, ok := args[i].(cfxaddress.Address); ok {
-				tmp.CompleteByNetworkID(networkID)
-				args[i] = tmp
-				// fmt.Printf("complete by networkID,%v; after %v\n", client.networkID, args[i])
-			}
-
-			if tmp, ok := args[i].(*cfxaddress.Address); ok {
-				tmp.CompleteByNetworkID(networkID)
-				// fmt.Printf("complete by networkID,%v; after %v\n", client.networkID, args[i])
-			}
-
-			if tmp, ok := args[i].(types.CallRequest); ok {
-				tmp.From.CompleteByNetworkID(networkID)
-				tmp.To.CompleteByNetworkID(networkID)
-				args[i] = tmp
-			}
-
-			if tmp, ok := args[i].(*types.CallRequest); ok {
-				tmp.From.CompleteByNetworkID(networkID)
-				tmp.To.CompleteByNetworkID(networkID)
-			}
-
-			params = append(params, args[i])
+	params := make([]interface{}, 0, len(args))
+	for _, arg := range args {
+		if utils.IsNil(arg) {
+			params = append(params, nil)
+			continue
 		}
+
+		networkID, err := client.GetNetworkID()
+		if err != nil {
+			return nil, errors.Wrap(err, "failed to get networkID")
+		}
+
+		switch v := arg.(type) {
+		case cfxaddress.Address:
+			err = v.CompleteByNetworkID(networkID)
+			arg = v
+		case *cfxaddress.Address:
+			err = v.CompleteByNetworkID(networkID)
+		case types.CallRequest:
+			err = completeCallRequest(&v, networkID)
+			arg = v
+		case *types.CallRequest:
+			err = completeCallRequest(v, networkID)
+		}
+		if err != nil {
+			return nil, err
+		}
+		params = append(params, arg)
 	}
 	return params, nil
+}
+
+func completeCallRequest(request *types.CallRequest, networkID uint32) error {
+	if err := request.From.CompleteByNetworkID(networkID); err != nil {
+		return errors.Wrap(err, "invalid from address")
+	}
+	return errors.Wrap(request.To.CompleteByNetworkID(networkID), "invalid to address")
 }
 
 func get1stEpochIfy(epoch []*types.Epoch) *types.Epoch {

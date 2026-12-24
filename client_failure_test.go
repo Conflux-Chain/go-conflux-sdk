@@ -5,11 +5,16 @@ import (
 	"encoding/json"
 	"errors"
 	"math/big"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"testing"
 
 	"github.com/Conflux-Chain/go-conflux-sdk/constants"
 	"github.com/Conflux-Chain/go-conflux-sdk/internal/mockrpc"
 	"github.com/Conflux-Chain/go-conflux-sdk/types"
+	"github.com/Conflux-Chain/go-conflux-sdk/types/cfxaddress"
+	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/stretchr/testify/assert"
 )
@@ -70,4 +75,186 @@ func TestSendTransactionErrorWithoutRawData(t *testing.T) {
 	assert.ErrorContains(t, err, "rejected by node")
 	assert.ErrorContains(t, err, crypto.Keccak256Hash(raw).Hex())
 	assert.NotContains(t, err.Error(), hex.EncodeToString(raw))
+}
+
+func TestBatchGetWhenNotFoundOrNodeFails(t *testing.T) {
+	missing := types.Hash("0x1111111111111111111111111111111111111111111111111111111111111111")
+	bad := types.Hash("0x2222222222222222222222222222222222222222222222222222222222222222")
+	exist := types.Hash("0x3333333333333333333333333333333333333333333333333333333333333333")
+
+	node := mockrpc.New(t, 1, 1)
+	respond := func(params []json.RawMessage) (interface{}, error) {
+		switch string(params[0]) {
+		case `"` + bad.String() + `"`, `"0x2"`:
+			return nil, errors.New("node is busy")
+		case `"` + exist.String() + `"`, `"0x3"`:
+			return map[string]interface{}{"hash": exist, "nonce": "0x5"}, nil
+		}
+		return nil, nil
+	}
+	for _, method := range []string{"cfx_getTransactionByHash", "cfx_getBlockByHash", "cfx_getBlockByBlockNumber"} {
+		node.Handle(method, respond)
+	}
+	client := MustNewClient(node.URL)
+
+	txs, err := client.BatchGetTxByHashes([]types.Hash{missing, exist})
+	assert.NoError(t, err)
+	assert.Len(t, txs, 2)
+	assert.Nil(t, txs[missing])
+	assert.Equal(t, exist, txs[exist].Hash)
+
+	// no partial result, and duplicated hashes are requested once
+	txs, err = client.BatchGetTxByHashes([]types.Hash{exist, bad, missing, exist, bad})
+	assert.ErrorContains(t, err, "1 of 3 requests")
+	assert.ErrorContains(t, err, "node is busy")
+	assert.ErrorContains(t, err, bad.String())
+	assert.Nil(t, txs)
+
+	blocks, err := client.BatchGetBlockSummarys([]types.Hash{missing, exist, exist})
+	assert.NoError(t, err)
+	assert.Len(t, blocks, 1)
+	assert.Equal(t, exist, blocks[exist].Hash)
+	blocks, err = client.BatchGetBlockSummarys([]types.Hash{missing, bad, exist})
+	assert.ErrorContains(t, err, bad.String())
+	assert.Nil(t, blocks)
+
+	blocksByNumber, err := client.BatchGetBlockSummarysByNumber([]hexutil.Uint64{1, 3})
+	assert.NoError(t, err)
+	assert.Len(t, blocksByNumber, 1)
+	assert.Equal(t, exist, blocksByNumber[3].Hash)
+	blocksByNumber, err = client.BatchGetBlockSummarysByNumber([]hexutil.Uint64{1, 2, 3})
+	assert.ErrorContains(t, err, "node is busy")
+	assert.Nil(t, blocksByNumber)
+
+	// the inner request of block failed
+	node.Return("cfx_getConfirmationRiskByHash", nil)
+	risks, err := client.BatchGetRawBlockConfirmationRisk([]types.Hash{exist})
+	assert.NoError(t, err)
+	assert.Len(t, risks, 1)
+	risks, err = client.BatchGetRawBlockConfirmationRisk([]types.Hash{exist, bad})
+	assert.ErrorContains(t, err, "node is busy")
+	assert.Nil(t, risks)
+	rates, err := client.BatchGetBlockConfirmationRisk([]types.Hash{exist, bad})
+	assert.Error(t, err)
+	assert.Nil(t, rates)
+}
+
+func TestBatchGetWhenDisconnected(t *testing.T) {
+	node, err := url.Parse(mockrpc.New(t, 1, 1).URL)
+	assert.NoError(t, err)
+	server := httptest.NewServer(httputil.NewSingleHostReverseProxy(node))
+	client := MustNewClient(server.URL)
+	server.Close()
+
+	hashes := []types.Hash{"0x1111111111111111111111111111111111111111111111111111111111111111"}
+	txs, err := client.BatchGetTxByHashes(hashes)
+	assert.Error(t, err)
+	assert.Nil(t, txs)
+	blocks, err := client.BatchGetBlockSummarys(hashes)
+	assert.Error(t, err)
+	assert.Nil(t, blocks)
+	risks, err := client.BatchGetRawBlockConfirmationRisk(hashes)
+	assert.Error(t, err)
+	assert.Nil(t, risks)
+}
+
+func TestNilParamsKeepPosition(t *testing.T) {
+	node := mockrpc.New(t, 1, 1)
+	var received string
+	record := func(params []json.RawMessage) (interface{}, error) {
+		data, err := json.Marshal(params)
+		received = string(data)
+		return nil, err
+	}
+	node.Handle("cfx_getStorageAt", record)
+	node.Handle("cfx_getAccountPendingTransactions", record)
+	client := MustNewClient(node.URL)
+	address := cfxaddress.MustNewFromHex("0x8000000000000000000000000000000000000001", 1)
+	quoted := `"` + address.String() + `"`
+
+	_, err := client.GetStorageAt(address, nil, types.NewEpochOrBlockHashWithEpoch(types.NewEpochNumberUint64(77)))
+	assert.NoError(t, err)
+	assert.Equal(t, "["+quoted+`,null,"0x4d"]`, received)
+
+	_, err = client.GetStorageAt(address, types.NewBigInt(1))
+	assert.NoError(t, err)
+	assert.Equal(t, "["+quoted+`,"0x1"]`, received)
+
+	limit := hexutil.Uint64(5)
+	_, err = client.GetAccountPendingTransactions(address, nil, &limit)
+	assert.NoError(t, err)
+	assert.Equal(t, "["+quoted+`,null,"0x5"]`, received)
+
+	_, err = client.GetAccountPendingTransactions(address, nil, nil)
+	assert.NoError(t, err)
+	assert.Equal(t, "["+quoted+"]", received)
+}
+
+func TestRejectOtherNetwork(t *testing.T) {
+	node := mockrpc.New(t, 1, 1)
+	node.Return("cfx_getBalance", "0x1")
+	node.Return("cfx_call", "0x")
+	sent := 0
+	node.Handle("cfx_sendRawTransaction", func([]json.RawMessage) (interface{}, error) {
+		sent++
+		return "0x1111111111111111111111111111111111111111111111111111111111111111", nil
+	})
+	client := MustNewClient(node.URL)
+	am := NewPrivatekeyAccountManager([]string{"0x0101010101010101010101010101010101010101010101010101010101010101"}, 1)
+	client.SetAccountManager(am)
+
+	account := am.List()[0]
+	mainnet := cfxaddress.MustNewFromHex(account.GetHexAddress(), 1029)
+
+	_, err := client.GetBalance(account)
+	assert.NoError(t, err)
+	_, err = client.GetBalance(mainnet)
+	assert.ErrorContains(t, err, "mismatch")
+	_, err = client.Call(types.CallRequest{To: &account}, nil)
+	assert.NoError(t, err)
+	_, err = client.Call(types.CallRequest{To: &mainnet}, nil)
+	assert.ErrorContains(t, err, "to address")
+
+	_, err = client.SendTransaction(newTxForSign(account))
+	assert.NoError(t, err)
+	assert.Equal(t, 1, sent)
+
+	tx := newTxForSign(account)
+	tx.ChainID = types.NewUint(1029)
+	_, err = client.SendTransaction(tx)
+	assert.ErrorContains(t, err, "chain ID")
+	tx = newTxForSign(account)
+	tx.To = &mainnet
+	_, err = client.SendTransaction(tx)
+	assert.ErrorContains(t, err, "to address")
+	tx = newTxForSign(account)
+	tx.From = &mainnet
+	_, err = client.SendTransaction(tx)
+	assert.ErrorContains(t, err, "from address")
+	assert.Equal(t, 1, sent)
+}
+
+func TestSignRejectsSenderOfOtherNetwork(t *testing.T) {
+	key := "0x0101010101010101010101010101010101010101010101010101010101010101"
+	keystore := NewAccountManager(t.TempDir(), 1)
+	account, err := keystore.ImportKey(key, "123")
+	assert.NoError(t, err)
+	assert.NoError(t, keystore.Unlock(account, "123"))
+
+	for _, am := range []AccountManagerOperator{keystore, NewPrivatekeyAccountManager([]string{key}, 1)} {
+		for networkID, ok := range map[uint32]bool{0: true, 1: true, 1029: false} {
+			tx := newTxForSign(cfxaddress.MustNewFromHex(account.GetHexAddress(), networkID))
+			_, err1 := am.SignTransaction(tx)
+			_, err2 := am.SignAndEcodeTransactionWithPassphrase(tx, "123")
+			_, err3 := am.SignTransactionWithPassphrase(tx, "123")
+			_, _, _, err4 := am.Sign(tx, "123")
+			for _, err := range []error{err1, err2, err3, err4} {
+				if ok {
+					assert.NoError(t, err)
+				} else {
+					assert.ErrorContains(t, err, "mismatch")
+				}
+			}
+		}
+	}
 }
