@@ -1,6 +1,7 @@
 package bind
 
 import (
+	"encoding/json"
 	"math/big"
 	"os"
 	"os/exec"
@@ -11,6 +12,7 @@ import (
 	"github.com/Conflux-Chain/go-conflux-sdk/types"
 	"github.com/Conflux-Chain/go-conflux-sdk/types/cfxaddress"
 	"github.com/ethereum/go-ethereum/accounts/abi"
+	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -108,4 +110,16 @@ func TestGeneratedCodeCompiles(t *testing.T) {
 
 	output, err := exec.Command("go", "build", "./"+dir+"/...").CombinedOutput()
 	assert.NoError(t, err, string(output))
+}
+
+// The data is from a transaction on mainnet which deployed a contract.
+func TestCreateAddress(t *testing.T) {
+	content, err := os.ReadFile("testdata/deploy_tx.json")
+	assert.NoError(t, err)
+	var tx types.Transaction
+	assert.NoError(t, json.Unmarshal(content, &tx))
+
+	data, err := hexutil.Decode(tx.Data)
+	assert.NoError(t, err)
+	assert.Equal(t, *tx.ContractCreated, CreateAddress(tx.From, tx.Nonce.ToInt().Uint64(), data))
 }

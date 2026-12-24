@@ -2,6 +2,7 @@ package bind
 
 import (
 	"context"
+	"encoding/binary"
 	"strings"
 
 	"github.com/Conflux-Chain/go-conflux-sdk/types"
@@ -11,7 +12,6 @@ import (
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/event"
-	"github.com/ethereum/go-ethereum/rlp"
 	"github.com/pkg/errors"
 )
 
@@ -110,11 +110,19 @@ func DecodeBytecode(bytecode string) ([]byte, error) {
 	return decoded, errors.Wrap(err, "invalid bytecode")
 }
 
-// CreateAddress creates an ethereum address given the bytes and the nonce
-func CreateAddress(b cfxaddress.Address, nonce uint64, initBytecode []byte) cfxaddress.Address {
-	data, _ := rlp.EncodeToBytes([]interface{}{b, nonce, initBytecode})
-	_addr := common.BytesToAddress(crypto.Keccak256(data)[12:])
-	return cfxaddress.MustNew(_addr.String())
+// CreateAddress calculates the address of the contract which is deployed by a transaction of the sender in core space.
+// The initBytecode is the data of the transaction, including the encoded constructor params.
+//
+// It's keccak256(0x00 ++ sender ++ nonce ++ keccak256(initBytecode))[12:], of which the first 4 bits are replaced by
+// the contract type 0x8, and the nonce is encoded to 32 bytes in little endian.
+func CreateAddress(sender cfxaddress.Address, nonce uint64, initBytecode []byte) cfxaddress.Address {
+	nonceBytes := make([]byte, 32)
+	binary.LittleEndian.PutUint64(nonceBytes, nonce)
+
+	hash := crypto.Keccak256([]byte{0}, sender.MustGetCommonAddress().Bytes(), nonceBytes, crypto.Keccak256(initBytecode))
+	address := common.BytesToAddress(hash[12:])
+	address[0] = address[0]&0x0f | 0x80
+	return cfxaddress.MustNewFromCommon(address, sender.GetNetworkID())
 }
 
 // Call invokes the (constant) contract method with params as input values and
