@@ -87,9 +87,18 @@ func getIDWhenBeginWithNet(netIDStr string) (uint32, error) {
 		return 0, errors.Errorf("Invalid network: %v", netIDStr)
 	}
 
-	netID, err := strconv.ParseUint(string(netIDStr[3:]), 0, 32)
+	netID, err := strconv.ParseUint(netIDStr[3:], 10, 32)
 	if err != nil {
-		return 0, err
+		return 0, errors.Wrapf(err, "Invalid network: %v", netIDStr)
+	}
+
+	// The prefix of a network must be unique, so non-canonical numbers such as net017 are invalid
+	if strconv.FormatUint(netID, 10) != netIDStr[3:] {
+		return 0, errors.Errorf("Invalid network: %v, the network ID must be canonical decimal", netIDStr)
+	}
+
+	if id := uint32(netID); id == NetworkTypeMainnetID || id == NetworkTypeTestnetID {
+		return 0, errors.Errorf("Invalid network: %v, use %v instead", netIDStr, NewNetworkTypeByID(id))
 	}
 	return uint32(netID), nil
 }

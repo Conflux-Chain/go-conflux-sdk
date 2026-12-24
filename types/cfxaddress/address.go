@@ -319,17 +319,17 @@ func (a *Address) GetChecksum() Checksum {
 	return a.getDefaultIfEmpty().checksum
 }
 
-// CompleteByClient will set networkID by client.GetNetworkID() if a.networkID not be 0
+// CompleteByClient completes the network of address by client.GetNetworkID(), see CompleteByNetworkID for details.
 func (a *Address) CompleteByClient(client networkIDGetter) error {
 	networkID, err := client.GetNetworkID()
 	if err != nil {
 		return errors.Wrapf(err, "failed to get networkID")
 	}
-	a.CompleteByNetworkID(networkID)
-	return nil
+	return a.CompleteByNetworkID(networkID)
 }
 
-// CompleteByNetworkID will set networkID if current networkID isn't 0
+// CompleteByNetworkID sets the network of address if it's not specified, otherwise returns error if it's
+// different from networkID. The networkID 0 means unspecified, and matches any network.
 func (a *Address) CompleteByNetworkID(networkID uint32) error {
 	if a == nil {
 		return nil
@@ -342,6 +342,12 @@ func (a *Address) CompleteByNetworkID(networkID uint32) error {
 		if err != nil {
 			return errors.Wrapf(err, "failed to calc checksum by network type %v and body %v", a.networkType, a.body)
 		}
+		a.networkID = networkID
+		return nil
+	}
+
+	if networkID != 0 && id != networkID {
+		return errors.Errorf("network of address %v mismatch, expect network ID %v, actual %v", a, networkID, id)
 	}
 	return nil
 }
