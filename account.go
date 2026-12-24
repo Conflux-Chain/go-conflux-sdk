@@ -84,7 +84,10 @@ func (m *AccountManager) CreateEthCompatible(passphrase string) (address types.A
 			if err != nil {
 				return address, err
 			}
-			return cfxaddress.NewFromCommon(account.Address, m.networkID)
+
+			address = getCfxUserAddress(account, m.networkID)
+			m.cfxAddressDic.Store(address.GetHexAddress(), account)
+			return address, nil
 		}
 	}
 }
@@ -256,11 +259,12 @@ func (m *AccountManager) TimedUnlockDefault(passphrase string, timeout time.Dura
 
 // Lock locks the specified account.
 func (m *AccountManager) Lock(address types.Address) error {
-	common, _, err := address.ToCommon()
+	// The keystore is indexed by the original address of the account, which may be different from the conflux address
+	account, err := m.account(address)
 	if err != nil {
 		return err
 	}
-	return m.ks.Lock(common)
+	return m.ks.Lock(account.Address)
 }
 
 // SignTransaction signs tx and returns its RLP encoded data.

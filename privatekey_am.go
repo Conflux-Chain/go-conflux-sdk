@@ -67,7 +67,7 @@ func (p *PrivatekeyAccountManager) Export(address types.Address, passphrase stri
 		return "", sdkErrors.NewAccountNotFoundError(address)
 	}
 
-	keystr := hex.EncodeToString(crypto.FromECDSA(p.accountsMap[address.String()]))
+	keystr := hex.EncodeToString(crypto.FromECDSA(p.accountsMap[address.GetHexAddress()]))
 	return "0x" + keystr, nil
 }
 
