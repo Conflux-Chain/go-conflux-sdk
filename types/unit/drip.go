@@ -58,7 +58,7 @@ func NewDripFromString(prettyValue string) (*Drip, error) {
 func (d *Drip) ParseFrom(value decimal.Decimal, unit UnitType) error {
 	r, err := parseUnits(value, unit)
 	if err != nil {
-		return nil
+		return err
 	}
 	*d = Drip{r}
 	return nil

@@ -4,6 +4,7 @@ import (
 	"math/big"
 	"testing"
 
+	"github.com/shopspring/decimal"
 	"gotest.tools/assert"
 )
 
@@ -45,4 +46,13 @@ func TestNewDripFromString(t *testing.T) {
 		}
 	}
 
+}
+
+func TestDripParseFromError(t *testing.T) {
+	drip := NewDrip(big.NewInt(777))
+	assert.Assert(t, drip.ParseFromCFX(decimal.RequireFromString("1.0000000000000000001")) != nil)
+	assert.Equal(t, 0, drip.BigInt().Cmp(big.NewInt(777)))
+
+	assert.NilError(t, drip.ParseFrom(decimal.RequireFromString("1.5"), UNIT_KDrip))
+	assert.Equal(t, 0, drip.BigInt().Cmp(big.NewInt(1500)))
 }

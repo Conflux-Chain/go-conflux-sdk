@@ -54,3 +54,24 @@ func TestKeccak256(t *testing.T) {
 		t.Errorf("Test Keccak256 failed, expect %+v, actual %+v", expect, actual)
 	}
 }
+
+func TestPrivateKeyToPublicKeyWithError(t *testing.T) {
+	pubKey, err := PrivateKeyToPublicKeyWithError(privateKeyStr)
+	if err != nil || pubKey != publicKeyStr {
+		t.Errorf("expect %v, actual %v, error %v", publicKeyStr, pubKey, err)
+	}
+
+	for _, invalid := range []string{"", "0x", "0x1234", "not a key"} {
+		if _, err := PrivateKeyToPublicKeyWithError(invalid); err == nil {
+			t.Errorf("expect error for private key %q", invalid)
+		}
+	}
+}
+
+func TestKeccak256InvalidInput(t *testing.T) {
+	for _, invalid := range []string{"", "0", "1234", "0xz"} {
+		if _, err := Keccak256(invalid); err == nil {
+			t.Errorf("expect error for input %q", invalid)
+		}
+	}
+}

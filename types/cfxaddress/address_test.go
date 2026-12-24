@@ -253,3 +253,10 @@ func TestToCommon(t *testing.T) {
 	assert.Equal(t, commonAddr.String(), "0x12Bf6283CcF8Ad6ffA63f7Da63EDc217228d839A")
 	assert.Equal(t, chainId, uint32(8889))
 }
+
+func TestNewFromHexInvalidInput(t *testing.T) {
+	for _, invalid := range []string{"", "0", "0x", "0x1", "0x1234"} {
+		_, err := NewFromHex(invalid)
+		assert.Assert(t, err != nil, "input %q", invalid)
+	}
+}

@@ -151,9 +151,7 @@ func NewFromBase32(base32Str string) (cfxAddress Address, err error) {
 // NewFromHex creates address by hex address string with networkID
 // If not pass networkID, it will be auto completed when it could be obtained form context.
 func NewFromHex(hexAddressStr string, networkID ...uint32) (val Address, err error) {
-	if hexAddressStr[0:2] == "0x" {
-		hexAddressStr = hexAddressStr[2:]
-	}
+	hexAddressStr = strings.TrimPrefix(hexAddressStr, "0x")
 
 	hexAddress, err := hex.DecodeString(hexAddressStr)
 	if err != nil {

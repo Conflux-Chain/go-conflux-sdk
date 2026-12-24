@@ -53,6 +53,8 @@ func DecodeErrData(data []byte) (string, error) {
 	return arguments[0].(string), nil
 }
 
+// DecodeParameters decodes the input parameters of the method in abi, data should not include the method id.
+// It decodes the parameters of constructor if methodName is empty.
 func DecodeParameters(abi *abi.ABI, methodName string, data []byte) ([]interface{}, error) {
 	// fmt.Printf("DecodeParameters data %v", data)
 	if methodName == "" {
@@ -64,9 +66,9 @@ func DecodeParameters(abi *abi.ABI, methodName string, data []byte) ([]interface
 		return arguments, nil
 	}
 
-	method, exist := errorABI.Methods["Error"]
+	method, exist := abi.Methods[methodName]
 	if !exist {
-		return nil, fmt.Errorf("method '%s' not found", "Error")
+		return nil, fmt.Errorf("method '%s' not found", methodName)
 	}
 
 	arguments, err := method.Inputs.Unpack(data)
