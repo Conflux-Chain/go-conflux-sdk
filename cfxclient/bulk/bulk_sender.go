@@ -88,7 +88,7 @@ func (b *BulkSender) PopulateTransactions(nonceSource types.NonceType) ([]*types
 		}
 
 		if utx.Nonce == nil {
-			from := utx.From.String()
+			from := nonceKey(utx.From)
 			utx.Nonce = (*hexutil.Big)(userNextNonceCache[from])
 			// avoid to reuse user used nonce, increase it if transactions used the nonce in cache
 			for {
@@ -161,11 +161,17 @@ func (b *BulkSender) populateGasAndStorage() (*ErrBulkEstimate, error) {
 	return nil, nil
 }
 
+// nonceKey returns the key to identify the account in nonce relating maps. It's the hex address
+// because an account may have several base32 formats.
+func nonceKey(account *cfxaddress.Address) string {
+	return account.GetHexAddress()
+}
+
 func (b *BulkSender) gatherUsedNonces() map[string]map[string]bool {
 	result := make(map[string]map[string]bool)
 	for _, utx := range b.unsignedTxs {
 		if utx.Nonce != nil && utx.From != nil {
-			from, nonce := utx.From.String(), utx.Nonce.String()
+			from, nonce := nonceKey(utx.From), utx.Nonce.String()
 			if result[from] == nil {
 				result[from] = make(map[string]bool)
 			}
@@ -184,11 +190,12 @@ func (b *BulkSender) gatherInitNextNonces(nonceSource types.NonceType) (map[stri
 	nextNonces, nextNonceErrs := make(map[string]*hexutil.Big), make(map[string]*error)
 
 	for _, utx := range b.unsignedTxs {
-		if isUserCached[utx.From.String()] {
+		user := nonceKey(utx.From)
+		if isUserCached[user] {
 			continue
 		}
-		poolNextNonces[utx.From.String()], poolNextNonceErrs[utx.From.String()] = bulkCaller.Txpool().NextNonce(*utx.From)
-		nextNonces[utx.From.String()], nextNonceErrs[utx.From.String()] = bulkCaller.GetNextNonce(*utx.From)
+		poolNextNonces[user], poolNextNonceErrs[user] = bulkCaller.Txpool().NextNonce(*utx.From)
+		nextNonces[user], nextNonceErrs[user] = bulkCaller.GetNextNonce(*utx.From)
 	}
 
 	err := bulkCaller.Execute()
@@ -199,25 +206,25 @@ func (b *BulkSender) gatherInitNextNonces(nonceSource types.NonceType) (map[stri
 	switch nonceSource {
 	case types.NONCE_TYPE_PENDING_NONCE:
 		for _, utx := range b.unsignedTxs {
-			user := utx.From.String()
+			user := nonceKey(utx.From)
 			if utx.Nonce != nil || result[user] != nil {
 				continue
 			}
 			if *poolNextNonceErrs[user] != nil {
 				return nil, errors.WithStack(*poolNextNonceErrs[user])
 			}
-			result[utx.From.String()] = poolNextNonces[user].ToInt()
+			result[user] = poolNextNonces[user].ToInt()
 		}
 	case types.NONCE_TYPE_NONCE:
 		for _, utx := range b.unsignedTxs {
-			user := utx.From.String()
+			user := nonceKey(utx.From)
 			if utx.Nonce != nil || result[user] != nil {
 				continue
 			}
 			if *nextNonceErrs[user] != nil {
 				return nil, errors.WithStack(*nextNonceErrs[user])
 			}
-			result[utx.From.String()] = nextNonces[user].ToInt()
+			result[user] = nextNonces[user].ToInt()
 		}
 	case types.NONCE_TYPE_AUTO:
 		pendingStatus, err := b.getSenderPendingStatus()
@@ -225,7 +232,7 @@ func (b *BulkSender) gatherInitNextNonces(nonceSource types.NonceType) (map[stri
 			return nil, errors.WithStack(err)
 		}
 		for _, utx := range b.unsignedTxs {
-			user := utx.From.String()
+			user := nonceKey(utx.From)
 			if utx.Nonce != nil || result[user] != nil {
 				continue
 			}
@@ -233,12 +240,12 @@ func (b *BulkSender) gatherInitNextNonces(nonceSource types.NonceType) (map[stri
 				if *nextNonceErrs[user] != nil {
 					return nil, errors.WithStack(*nextNonceErrs[user])
 				}
-				result[utx.From.String()] = nextNonces[user].ToInt()
+				result[user] = nextNonces[user].ToInt()
 			} else {
 				if *poolNextNonceErrs[user] != nil {
 					return nil, errors.WithStack(*poolNextNonceErrs[user])
 				}
-				result[utx.From.String()] = poolNextNonces[user].ToInt()
+				result[user] = poolNextNonces[user].ToInt()
 			}
 		}
 	}
@@ -247,19 +254,19 @@ func (b *BulkSender) gatherInitNextNonces(nonceSource types.NonceType) (map[stri
 
 func (b *BulkSender) getSenderPendingStatus() (map[string]bool, error) {
 	type pendingTxRes struct {
-		res *types.AccountPendingTransactions
-		err *error
+		from cfxaddress.Address
+		res  *types.AccountPendingTransactions
+		err  *error
 	}
 
 	senderPendingTxRes := make(map[string]*pendingTxRes)
 	for _, v := range b.unsignedTxs {
-		senderPendingTxRes[v.From.String()] = &pendingTxRes{}
+		senderPendingTxRes[nonceKey(v.From)] = &pendingTxRes{from: *v.From}
 	}
 
 	bulkCaller := NewBulkCaller(b.signableCaller)
-	for user, pendingTxRes := range senderPendingTxRes {
-		// logrus.WithField("user", user).Info("ready to check pending result")
-		res, err := bulkCaller.GetAccountPendingTransactions(cfxaddress.MustNew(user), nil, nil)
+	for _, pendingTxRes := range senderPendingTxRes {
+		res, err := bulkCaller.GetAccountPendingTransactions(pendingTxRes.from, nil, nil)
 		pendingTxRes.res = res
 		pendingTxRes.err = err
 	}
@@ -280,7 +287,7 @@ func (b *BulkSender) getSenderPendingStatus() (map[string]bool, error) {
 }
 
 func (b *BulkSender) checkIsNonceUsed(usedCaches map[string]map[string]bool, user *cfxaddress.Address, nonce *hexutil.Big) bool {
-	hasCache, ok := usedCaches[user.String()]
+	hasCache, ok := usedCaches[nonceKey(user)]
 	if ok {
 		return hasCache[nonce.String()]
 	}

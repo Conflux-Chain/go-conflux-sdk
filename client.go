@@ -27,6 +27,7 @@ import (
 	"github.com/Conflux-Chain/go-conflux-sdk/utils"
 	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common/hexutil"
+	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/pkg/errors"
 )
 
@@ -499,7 +500,7 @@ func (client *Client) SendTransaction(tx types.UnsignedTransaction) (types.Hash,
 	//send raw tx
 	txhash, err := client.SendRawTransaction(rawData)
 	if err != nil {
-		return "", errors.Wrapf(err, "failed to send transaction, raw data = 0x%+x", rawData)
+		return "", errors.Wrapf(err, "failed to send transaction, tx hash = %v", crypto.Keccak256Hash(rawData))
 	}
 	return txhash, nil
 }
@@ -549,7 +550,7 @@ func (client *Client) signTransactionAndSend(tx *types.UnsignedTransaction, v by
 
 	hash, err := client.SendRawTransaction(rlp)
 	if err != nil {
-		return nil, errors.Wrapf(err, "failed to send transaction, raw data = 0x%+x", rlp)
+		return nil, errors.Wrapf(err, "failed to send transaction, tx hash = %v", crypto.Keccak256Hash(rlp))
 	}
 
 	respondTx, err := client.GetTransactionByHash(hash)
@@ -1267,6 +1268,13 @@ func (client *Client) BatchGetRawBlockConfirmationRisk(blockhashes []types.Hash)
 
 	if err := client.BatchCallRPC(bes); err != nil {
 		return nil, err
+	}
+
+	// the risk is unknown if failed to request, it must not be regarded as no risk
+	for _, be := range bes {
+		if be.Error != nil {
+			return nil, errors.Wrapf(be.Error, "failed to get confirmation risk of block %v", be.Args[0])
+		}
 	}
 
 	// get block summary of blockhashes without risk
