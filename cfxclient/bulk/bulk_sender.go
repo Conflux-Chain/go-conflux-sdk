@@ -5,6 +5,7 @@ import (
 
 	sdk "github.com/Conflux-Chain/go-conflux-sdk"
 	"github.com/Conflux-Chain/go-conflux-sdk/constants"
+	"github.com/Conflux-Chain/go-conflux-sdk/internal/addressutil"
 	"github.com/Conflux-Chain/go-conflux-sdk/types"
 	"github.com/Conflux-Chain/go-conflux-sdk/types/cfxaddress"
 	"github.com/ethereum/go-ethereum/common/hexutil"
@@ -46,20 +47,26 @@ func (b *BulkSender) PopulateTransactions(nonceSource types.NonceType) ([]*types
 		return nil, errors.Wrap(err, "failed to pupulate, no account found")
 	}
 
+	// complete the network before requesting nonces, the node may reject the address without network
+	froms, tos := make([]*types.Address, len(b.unsignedTxs)), make([]*types.Address, len(b.unsignedTxs))
 	for i, utx := range b.unsignedTxs {
-		if utx.From == nil {
-			utx.From = defaultAccount
+		from := utx.From
+		if from == nil {
+			from = defaultAccount
 		}
-		// complete the network before requesting nonces, the node may reject the address without network
-		if err := utx.From.CompleteByNetworkID(networkId); err != nil {
+		if froms[i], err = addressutil.CompletedCopy(from, networkId); err != nil {
 			return nil, errors.Wrapf(err, "invalid from address of the %vth transaction", i)
 		}
-		if err := utx.To.CompleteByNetworkID(networkId); err != nil {
+		if tos[i], err = addressutil.CompletedCopy(utx.To, networkId); err != nil {
 			return nil, errors.Wrapf(err, "invalid to address of the %vth transaction", i)
 		}
 		if utx.ChainID != nil && *utx.ChainID != *chainID {
 			return nil, errors.Errorf("chain ID of the %vth transaction mismatch, expect %v, actual %v", i, uint(*chainID), uint(*utx.ChainID))
 		}
+	}
+	// set them after all checks, so that no transaction is bound to the network of client if any is rejected
+	for i, utx := range b.unsignedTxs {
+		utx.From, utx.To = froms[i], tos[i]
 	}
 
 	estimateErrs, err := b.populateGasAndStorage()

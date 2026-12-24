@@ -238,6 +238,47 @@ func TestRejectOtherNetwork(t *testing.T) {
 	assert.Equal(t, 1, sent)
 }
 
+// The addresses of users must not be changed, otherwise a request rejected by the client of a wrong network
+// can't be sent by the right one.
+func TestRejectedRequestCanBeRetried(t *testing.T) {
+	newClient := func(id uint32) *Client {
+		node := mockrpc.New(t, id, id)
+		node.Return("cfx_call", "0x")
+		node.Return("cfx_estimateGasAndCollateral", map[string]string{"gasLimit": "0x5208", "gasUsed": "0x5208", "storageCollateralized": "0x0"})
+		node.Return("cfx_sendRawTransaction", "0x1111111111111111111111111111111111111111111111111111111111111111")
+		client := MustNewClient(node.URL)
+		client.SetAccountManager(NewPrivatekeyAccountManager([]string{"0x0101010101010101010101010101010101010101010101010101010101010101"}, id))
+		return client
+	}
+	mainnet, testnet := newClient(1029), newClient(1)
+
+	account := testnet.AccountManager.(*PrivatekeyAccountManager).List()[0]
+	from := cfxaddress.MustNewFromHex(account.GetHexAddress())
+	to := cfxaddress.MustNewFromHex("0x8000000000000000000000000000000000000001", 1)
+	originalFrom, originalTo := from, to
+
+	request := types.CallRequest{From: &from, To: &to}
+	tx := newTxForSign(from)
+	tx.From, tx.To, tx.ChainID = &from, &to, nil
+	for _, send := range []func(client *Client) error{
+		func(client *Client) error { _, err := client.Call(request, nil); return err },
+		func(client *Client) error { _, err := client.EstimateGasAndCollateral(request); return err },
+		func(client *Client) error { _, err := client.SendTransaction(tx); return err },
+		func(client *Client) error { return client.ApplyUnsignedTransactionDefault(&tx) },
+	} {
+		assert.ErrorContains(t, send(mainnet), "to address")
+		assert.NoError(t, send(testnet))
+		assert.Equal(t, originalFrom, from)
+		assert.Equal(t, originalTo, to)
+	}
+	assert.Equal(t, account.String(), tx.From.String())
+
+	// the default account is not set to the rejected transaction
+	tx.From = nil
+	assert.Error(t, mainnet.ApplyUnsignedTransactionDefault(&tx))
+	assert.Nil(t, tx.From)
+}
+
 func TestSignRejectsSenderOfOtherNetwork(t *testing.T) {
 	key := "0x0101010101010101010101010101010101010101010101010101010101010101"
 	keystore := NewAccountManager(t.TempDir(), 1)

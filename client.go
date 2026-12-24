@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/Conflux-Chain/go-conflux-sdk/constants"
+	"github.com/Conflux-Chain/go-conflux-sdk/internal/addressutil"
 	"github.com/Conflux-Chain/go-conflux-sdk/types"
 	"github.com/Conflux-Chain/go-conflux-sdk/types/cfxaddress"
 	sdkerrors "github.com/Conflux-Chain/go-conflux-sdk/types/errors"
@@ -792,7 +793,8 @@ func (client *Client) ApplyUnsignedTransactionDefault(tx *types.UnsignedTransact
 	}
 
 	if client != nil {
-		if tx.From == nil {
+		from := tx.From
+		if from == nil {
 			//TODO: return error if client.AccountManager is nil?
 			if client.AccountManager == nil {
 				return errors.New("failed to get account manager")
@@ -806,18 +808,22 @@ func (client *Client) ApplyUnsignedTransactionDefault(tx *types.UnsignedTransact
 				if defaultAccount == nil {
 					return errors.New("no account found")
 				}
-				tx.From = defaultAccount
+				from = defaultAccount
 			}
 		}
-		if err := tx.From.CompleteByNetworkID(networkID); err != nil {
+		from, err = addressutil.CompletedCopy(from, networkID)
+		if err != nil {
 			return errors.Wrap(err, "invalid from address")
 		}
-		if err := tx.To.CompleteByNetworkID(networkID); err != nil {
+		to, err := addressutil.CompletedCopy(tx.To, networkID)
+		if err != nil {
 			return errors.Wrap(err, "invalid to address")
 		}
 		if tx.ChainID != nil && uint64(*tx.ChainID) != uint64(chainID) {
 			return errors.Errorf("chain ID mismatch, expect %v, actual %v", chainID, uint64(*tx.ChainID))
 		}
+		// set them after all checks, so that tx is not bound to the network of client if it's rejected
+		tx.From, tx.To = from, to
 
 		if tx.Nonce == nil {
 			nonce, err := client.GetNextUsableNonce(*tx.From)
@@ -1422,7 +1428,7 @@ func (client *Client) wrappedCallRPC(result interface{}, method string, args ...
 }
 
 // genRPCParams completes the network of addresses in args. The trailing nil args are omitted to use the default values of
-// node, and the others are kept as null because params are positional.
+// node, and the others are kept as null because params are positional. It never changes the addresses of args.
 func (client *Client) genRPCParams(args ...interface{}) ([]interface{}, error) {
 	for len(args) > 0 && utils.IsNil(args[len(args)-1]) {
 		args = args[:len(args)-1]
@@ -1445,12 +1451,11 @@ func (client *Client) genRPCParams(args ...interface{}) ([]interface{}, error) {
 			err = v.CompleteByNetworkID(networkID)
 			arg = v
 		case *cfxaddress.Address:
-			err = v.CompleteByNetworkID(networkID)
+			arg, err = addressutil.CompletedCopy(v, networkID)
 		case types.CallRequest:
-			err = completeCallRequest(&v, networkID)
-			arg = v
+			arg, err = completeCallRequest(v, networkID)
 		case *types.CallRequest:
-			err = completeCallRequest(v, networkID)
+			arg, err = completeCallRequest(*v, networkID)
 		}
 		if err != nil {
 			return nil, err
@@ -1460,11 +1465,17 @@ func (client *Client) genRPCParams(args ...interface{}) ([]interface{}, error) {
 	return params, nil
 }
 
-func completeCallRequest(request *types.CallRequest, networkID uint32) error {
-	if err := request.From.CompleteByNetworkID(networkID); err != nil {
-		return errors.Wrap(err, "invalid from address")
+func completeCallRequest(request types.CallRequest, networkID uint32) (types.CallRequest, error) {
+	from, err := addressutil.CompletedCopy(request.From, networkID)
+	if err != nil {
+		return request, errors.Wrap(err, "invalid from address")
 	}
-	return errors.Wrap(request.To.CompleteByNetworkID(networkID), "invalid to address")
+	to, err := addressutil.CompletedCopy(request.To, networkID)
+	if err != nil {
+		return request, errors.Wrap(err, "invalid to address")
+	}
+	request.From, request.To = from, to
+	return request, nil
 }
 
 func get1stEpochIfy(epoch []*types.Epoch) *types.Epoch {

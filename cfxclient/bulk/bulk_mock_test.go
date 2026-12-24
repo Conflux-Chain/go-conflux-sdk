@@ -180,6 +180,15 @@ func TestBulkSenderUsesNetworkOfClient(t *testing.T) {
 	assert.ErrorContains(t, err, "from address")
 	_, err = populate(func(tx *types.UnsignedTransaction) { tx.To = &mainnetContract })
 	assert.ErrorContains(t, err, "to address")
+
+	// no transaction is changed if any of them is rejected
+	withoutNetwork := cfxaddress.MustNewFromHex(contractAddress.GetHexAddress())
+	original := withoutNetwork
+	valid, invalid := &types.UnsignedTransaction{To: &withoutNetwork}, &types.UnsignedTransaction{To: &mainnetContract}
+	_, err = bulk.NewBulkSender(*client).AppendTransaction(valid).AppendTransaction(invalid).PopulateTransactions(types.NONCE_TYPE_NONCE)
+	assert.ErrorContains(t, err, "to address of the 1th")
+	assert.Nil(t, valid.From)
+	assert.Equal(t, original, withoutNetwork)
 }
 
 func TestGeneratedBulkBindingsWhenPackFails(t *testing.T) {
