@@ -110,6 +110,11 @@ func TestGeneratedCodeCompiles(t *testing.T) {
 		assert.NotContains(t, code, "common.FromHex(")
 	}
 
+	// the addresses of libraries with the same name can't be told apart
+	_, err := Bind([]string{"Main", "LibA"}, []string{mainABI, libABI}, []string{"60__$" + patternA + "$__61__$" + patternB + "$__", "6080"},
+		nil, "same", LangGo, map[string]string{patternA: "LibA", patternB: "LibA"}, nil)
+	assert.ErrorContains(t, err, "same name LibA")
+
 	// it must be in the module so as to import the sdk
 	dir, err := os.MkdirTemp(".", "testgen")
 	assert.NoError(t, err)

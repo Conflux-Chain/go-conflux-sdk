@@ -209,7 +209,9 @@ func Bind(types []string, abis []string, bytecodes []string, fsigs []map[string]
 				}
 			}
 		}
-		contracts[types[i]].Libraries = nameLibraries(libraries, evmABI.Constructor.Inputs)
+		if contracts[types[i]].Libraries, err = nameLibraries(libraries, evmABI.Constructor.Inputs); err != nil {
+			return "", fmt.Errorf("failed to bind contract %v: %v", types[i], err)
+		}
 	}
 	// Check if that type has already been identified as a library
 	for i := 0; i < len(types); i++ {
@@ -250,14 +252,14 @@ func Bind(types []string, abis []string, bytecodes []string, fsigs []map[string]
 
 // nameLibraries sorts the libraries by name and names the params of their addresses in the deploy function. The pattern
 // can't decide the order because it depends on the source path of the library, otherwise the params, which have the same
-// type, are swapped silently after moving a source file.
-func nameLibraries(libraries []*tmplLibrary, constructorInputs abi.Arguments) []*tmplLibrary {
-	sort.Slice(libraries, func(i, j int) bool {
-		if libraries[i].Name != libraries[j].Name {
-			return libraries[i].Name < libraries[j].Name
+// type, are swapped silently after moving a source file. So the libraries with the same name are rejected.
+func nameLibraries(libraries []*tmplLibrary, constructorInputs abi.Arguments) ([]*tmplLibrary, error) {
+	sort.Slice(libraries, func(i, j int) bool { return libraries[i].Name < libraries[j].Name })
+	for i := 1; i < len(libraries); i++ {
+		if libraries[i].Name == libraries[i-1].Name {
+			return nil, fmt.Errorf("it depends on different libraries with the same name %v, please rename one of them", libraries[i].Name)
 		}
-		return libraries[i].Pattern < libraries[j].Pattern
-	})
+	}
 
 	used := make(map[string]bool)
 	for _, input := range constructorInputs {
@@ -271,7 +273,7 @@ func nameLibraries(libraries []*tmplLibrary, constructorInputs abi.Arguments) []
 		}
 		used[library.Param] = true
 	}
-	return libraries
+	return libraries, nil
 }
 
 // bindType is a set of type binders that convert Solidity types to some supported
