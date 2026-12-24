@@ -189,6 +189,71 @@ func TestBulkSenderUsesNetworkOfClient(t *testing.T) {
 	assert.ErrorContains(t, err, "to address of the 1th")
 	assert.Nil(t, valid.From)
 	assert.Equal(t, original, withoutNetwork)
+
+	// the default account is checked too
+	client.SetAccountManager(sdk.NewPrivatekeyAccountManager([]string{"0x0101010101010101010101010101010101010101010101010101010101010101"}, 1029))
+	_, err = populate(func(tx *types.UnsignedTransaction) {})
+	assert.ErrorContains(t, err, "from address")
+}
+
+// The transactions may be changed or appended after populated.
+func TestBulkSenderChecksNetworkBeforeSigning(t *testing.T) {
+	node := mockrpc.New(t, 1, 1)
+	node.Return("cfx_getNextNonce", "0x7")
+	node.Return("txpool_nextNonce", "0x7")
+	sent := 0
+	node.Handle("cfx_sendRawTransaction", func([]json.RawMessage) (interface{}, error) {
+		sent++
+		return "0x1111111111111111111111111111111111111111111111111111111111111111", nil
+	})
+	client := sdk.MustNewClient(node.URL)
+	am := sdk.NewPrivatekeyAccountManager([]string{"0x0101010101010101010101010101010101010101010101010101010101010101"}, 1)
+	client.SetAccountManager(am)
+	mainnetAccount := cfxaddress.MustNewFromHex(am.List()[0].GetHexAddress(), 1029)
+	mainnetContract := cfxaddress.MustNewFromHex(contractAddress.GetHexAddress(), 1029)
+
+	testCases := []struct {
+		update func(tx *types.UnsignedTransaction)
+		err    string
+	}{
+		{func(tx *types.UnsignedTransaction) {}, ""},
+		{func(tx *types.UnsignedTransaction) { tx.To = &mainnetContract }, "to address of the 1th"},
+		{func(tx *types.UnsignedTransaction) { tx.From = &mainnetAccount }, "from address of the 1th"},
+		{func(tx *types.UnsignedTransaction) { tx.ChainID = types.NewUint(1029) }, "chain ID of the 1th"},
+	}
+	for _, tc := range testCases {
+		for _, isAppend := range []bool{false, true} {
+			sent = 0
+			sender := bulk.NewBulkSender(*client)
+			for i := 0; i < 2; i++ {
+				to := contractAddress
+				tx := &types.UnsignedTransaction{To: &to}
+				tx.Gas, tx.StorageLimit = types.NewBigInt(21000), types.NewUint64(0)
+				if i == 0 || !isAppend {
+					sender.AppendTransaction(tx)
+				}
+			}
+			txs, err := sender.PopulateTransactions(types.NONCE_TYPE_NONCE)
+			assert.NoError(t, err)
+			if isAppend {
+				appended := *txs[0]
+				tc.update(&appended)
+				sender.AppendTransaction(&appended)
+			} else {
+				tc.update(txs[1])
+			}
+
+			hashes, _, err := sender.SignAndSend()
+			if tc.err == "" {
+				assert.NoError(t, err)
+				assert.Len(t, hashes, 2)
+				assert.Equal(t, 2, sent)
+				continue
+			}
+			assert.ErrorContains(t, err, tc.err)
+			assert.Equal(t, 0, sent)
+		}
+	}
 }
 
 func TestGeneratedBulkBindingsWhenPackFails(t *testing.T) {
