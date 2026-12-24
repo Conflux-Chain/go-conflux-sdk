@@ -46,9 +46,18 @@ func (b *BulkSender) PopulateTransactions(nonceSource types.NonceType) ([]*types
 		return nil, errors.Wrap(err, "failed to pupulate, no account found")
 	}
 
-	for _, utx := range b.unsignedTxs {
+	for i, utx := range b.unsignedTxs {
 		if utx.From == nil {
 			utx.From = defaultAccount
+		}
+		if err := utx.From.CompleteByNetworkID(networkId); err != nil {
+			return nil, errors.Wrapf(err, "invalid from address of the %vth transaction", i)
+		}
+		if err := utx.To.CompleteByNetworkID(networkId); err != nil {
+			return nil, errors.Wrapf(err, "invalid to address of the %vth transaction", i)
+		}
+		if utx.ChainID != nil && *utx.ChainID != *chainID {
+			return nil, errors.Errorf("chain ID of the %vth transaction mismatch, expect %v, actual %v", i, uint(*chainID), uint(*utx.ChainID))
 		}
 	}
 
@@ -67,9 +76,6 @@ func (b *BulkSender) PopulateTransactions(nonceSource types.NonceType) ([]*types
 		if estimateErrs != nil && (*estimateErrs)[i] != nil {
 			continue
 		}
-
-		utx.From.CompleteByNetworkID(networkId)
-		utx.To.CompleteByNetworkID(networkId)
 
 		if utx.ChainID == nil {
 			utx.ChainID = chainID
@@ -309,15 +315,21 @@ func (b *BulkSender) getChainInfos() (
 		return nil, nil, 0, nil, nil, errors.Wrap(err, "failed to get default account")
 	}
 
+	// use the network and chain of client, which may be specified by user, as same as Client.SendTransaction
+	networkId, err = _client.GetNetworkID()
+	if err != nil {
+		return nil, nil, 0, nil, nil, errors.Wrap(err, "failed to get network ID")
+	}
+	_chainID, err := _client.GetChainID()
+	if err != nil {
+		return nil, nil, 0, nil, nil, errors.Wrap(err, "failed to get chain ID")
+	}
+
 	bulkCaller := NewBulkCaller(_client)
-	_status, statusErr := bulkCaller.GetStatus()
 	_gasPrice, gasPriceErr := bulkCaller.GetGasPrice()
 	_epoch, epochErr := bulkCaller.GetEpochNumber(types.EpochLatestState)
 
 	err = bulkCaller.Execute()
-	if *statusErr != nil {
-		return nil, nil, 0, nil, nil, errors.Wrap(*statusErr, "failed to bulk fetch chain infos")
-	}
 	if *gasPriceErr != nil {
 		return nil, nil, 0, nil, nil, errors.Wrap(*gasPriceErr, "failed to bulk fetch chain infos")
 	}
@@ -328,7 +340,6 @@ func (b *BulkSender) getChainInfos() (
 		return nil, nil, 0, nil, nil, errors.Wrap(err, "failed to bulk fetch chain infos")
 	}
 
-	_chainID, _networkId := &_status.ChainID, uint32(_status.NetworkID)
 	_epochHeight := types.NewUint64(_epoch.ToInt().Uint64())
 
 	// conflux responsed gasprice offen be 0, but the min gasprice is 1 when sending transaction, so do this
@@ -336,8 +347,8 @@ func (b *BulkSender) getChainInfos() (
 		_gasPrice = types.NewBigInt(constants.MinGasprice)
 	}
 
-	chainIDInUint := (hexutil.Uint)(*_chainID)
-	return _defaultAccount, &chainIDInUint, _networkId, _gasPrice, _epochHeight, nil
+	chainIDInUint := hexutil.Uint(_chainID)
+	return _defaultAccount, &chainIDInUint, networkId, _gasPrice, _epochHeight, nil
 }
 
 // Clear clear batch elems and errors in queue for new bulk call action

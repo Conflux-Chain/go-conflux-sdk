@@ -1,6 +1,8 @@
 package bulk_test
 
 import (
+	"encoding/json"
+	"errors"
 	"math/big"
 	"testing"
 
@@ -46,6 +48,47 @@ func TestBulkCallerClearOutputHandlers(t *testing.T) {
 	assert.Equal(t, 2, count)
 }
 
+// BulkCaller tells the requests failed from the ones responded null.
+func TestBulkCallerErrorOfEachRequest(t *testing.T) {
+	missing := types.Hash("0x1111111111111111111111111111111111111111111111111111111111111111")
+	bad := types.Hash("0x2222222222222222222222222222222222222222222222222222222222222222")
+	exist := types.Hash("0x3333333333333333333333333333333333333333333333333333333333333333")
+
+	node := mockrpc.New(t, 1, 1)
+	respond := func(params []json.RawMessage) (interface{}, error) {
+		switch string(params[0]) {
+		case `"` + bad.String() + `"`:
+			return nil, errors.New("node is busy")
+		case `"` + exist.String() + `"`:
+			return map[string]interface{}{"hash": exist}, nil
+		}
+		return nil, nil
+	}
+	for _, method := range []string{"cfx_getTransactionByHash", "cfx_getTransactionReceipt", "cfx_getBlockByHash"} {
+		node.Handle(method, respond)
+	}
+
+	caller := bulk.NewBulkCaller(sdk.MustNewClient(node.URL))
+	existTx, existErr := caller.GetTransactionByHash(exist)
+	_, badErr := caller.GetTransactionByHash(bad)
+	missingTx, missingErr := caller.GetTransactionByHash(missing)
+	receipt, receiptErr := caller.GetTransactionReceipt(missing)
+	summary, summaryErr := caller.GetBlockSummaryByHash(missing)
+	block, blockErr := caller.GetBlockByHash(missing)
+
+	assert.NoError(t, caller.Execute())
+	assert.NoError(t, *existErr)
+	assert.Equal(t, exist, existTx.Hash)
+	assert.ErrorContains(t, *badErr, "node is busy")
+	for _, err := range []*error{missingErr, receiptErr, summaryErr, blockErr} {
+		assert.NoError(t, *err)
+	}
+	assert.Equal(t, &types.Transaction{}, missingTx)
+	assert.Equal(t, &types.TransactionReceipt{}, receipt)
+	assert.Equal(t, &types.BlockSummary{}, summary)
+	assert.Equal(t, &types.Block{}, block)
+}
+
 func TestBulkSenderNonceOfAddressAliases(t *testing.T) {
 	node := mockrpc.New(t, 1029, 1029)
 	node.Return("cfx_getNextNonce", "0x7")
@@ -60,7 +103,8 @@ func TestBulkSenderNonceOfAddressAliases(t *testing.T) {
 	assert.NotEqual(t, account.String(), withoutNetwork.String())
 
 	newTx := func(from cfxaddress.Address, nonce *big.Int) *types.UnsignedTransaction {
-		tx := &types.UnsignedTransaction{To: &contractAddress}
+		to := cfxaddress.MustNewFromHex(contractAddress.GetHexAddress(), 1029)
+		tx := &types.UnsignedTransaction{To: &to}
 		tx.From, tx.Gas, tx.StorageLimit = &from, types.NewBigInt(21000), types.NewUint64(0)
 		if nonce != nil {
 			tx.Nonce = types.NewBigInt(nonce.Uint64())
@@ -84,6 +128,43 @@ func TestBulkSenderNonceOfAddressAliases(t *testing.T) {
 		}
 		assert.Equal(t, []uint64{7, 8, 9, 10}, nonces)
 	}
+}
+
+func TestBulkSenderUsesNetworkOfClient(t *testing.T) {
+	// the chain of node is different from the one specified by user
+	node := mockrpc.New(t, 1029, 1029)
+	node.Return("cfx_getNextNonce", "0x7")
+	node.Return("txpool_nextNonce", "0x7")
+	client := sdk.MustNewClient(node.URL)
+	client.SetChainId(1)
+	client.SetNetworkId(1)
+	am := sdk.NewPrivatekeyAccountManager([]string{"0x0101010101010101010101010101010101010101010101010101010101010101"}, 1)
+	client.SetAccountManager(am)
+
+	populate := func(update func(tx *types.UnsignedTransaction)) (*types.UnsignedTransaction, error) {
+		to := contractAddress
+		tx := &types.UnsignedTransaction{To: &to}
+		tx.Gas, tx.StorageLimit = types.NewBigInt(21000), types.NewUint64(0)
+		update(tx)
+		_, err := bulk.NewBulkSender(*client).AppendTransaction(tx).PopulateTransactions(types.NONCE_TYPE_NONCE)
+		return tx, err
+	}
+
+	tx, err := populate(func(tx *types.UnsignedTransaction) {})
+	assert.NoError(t, err)
+	assert.Equal(t, uint(1), uint(*tx.ChainID))
+
+	_, err = populate(func(tx *types.UnsignedTransaction) { tx.ChainID = types.NewUint(1) })
+	assert.NoError(t, err)
+
+	mainnetAccount := cfxaddress.MustNewFromHex(am.List()[0].GetHexAddress(), 1029)
+	mainnetContract := cfxaddress.MustNewFromHex(contractAddress.GetHexAddress(), 1029)
+	_, err = populate(func(tx *types.UnsignedTransaction) { tx.ChainID = types.NewUint(1029) })
+	assert.ErrorContains(t, err, "chain ID")
+	_, err = populate(func(tx *types.UnsignedTransaction) { tx.From = &mainnetAccount })
+	assert.ErrorContains(t, err, "from address")
+	_, err = populate(func(tx *types.UnsignedTransaction) { tx.To = &mainnetContract })
+	assert.ErrorContains(t, err, "to address")
 }
 
 func TestGeneratedBulkBindingsWhenPackFails(t *testing.T) {
