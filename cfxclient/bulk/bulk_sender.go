@@ -38,6 +38,7 @@ func (b *BulkSender) AppendTransaction(tx *types.UnsignedTransaction) *BulkSende
 // nonceSouce means use pending nonce or nonce be the nonce of first tx not setted nonce.
 // if set NONCE_TYPE_AUTO, it will use nonce when exist pending txs because of notEnoughCash/notEnoughCash/outDatedStatus/outOfEpochHeight/noncefuture
 // and use pending nonce when no pending txs.
+// The transactions failed to estimate are not changed, so that they can be sent by the client of another network or chain.
 func (b *BulkSender) PopulateTransactions(nonceSource types.NonceType) ([]*types.UnsignedTransaction, error) {
 	defaultAccount, chainID, networkId, gasPrice, epochHeight, err := b.getChainInfos()
 	if err != nil {
@@ -60,6 +61,9 @@ func (b *BulkSender) PopulateTransactions(nonceSource types.NonceType) ([]*types
 		return nil, err
 	}
 	for i, utx := range b.unsignedTxs {
+		if estimateErrs != nil && (*estimateErrs)[i] != nil {
+			continue
+		}
 		*utx = *txs[i]
 	}
 
@@ -409,7 +413,17 @@ func (b *BulkSender) SignAndSend() (txHashes []*types.Hash, txErrors []error, er
 	if err != nil {
 		return nil, nil, errors.Wrap(err, "failed to get chain ID")
 	}
-	txs, err := b.completeTransactions(nil, networkID, chainID)
+	// the from address may be empty if it's appended after populated or failed to estimate
+	var defaultAccount *types.Address
+	for _, utx := range b.unsignedTxs {
+		if utx.From == nil {
+			if defaultAccount, err = b.signableCaller.GetAccountManager().GetDefault(); err != nil {
+				return nil, nil, errors.Wrap(err, "failed to get default account")
+			}
+			break
+		}
+	}
+	txs, err := b.completeTransactions(defaultAccount, networkID, chainID)
 	if err != nil {
 		return nil, nil, err
 	}

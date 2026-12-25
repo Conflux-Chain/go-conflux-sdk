@@ -6,6 +6,7 @@ package sdk
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"sync/atomic"
@@ -1377,12 +1378,26 @@ func (client *Client) SubscribeEpochsWithReconn(channel chan types.WebsocketEpoc
 // SubscribeLogs subscribes all logs matching a certain filter, in order.
 // It will auto re-subscribe if lost connect.
 //
-// The filter with addresses of another network is sent as it is, and the error of node is reported by the subscription.
+// The error of checking the network of addresses is reported by the subscription, and it's checked again when re-subscribing.
 func (client *Client) SubscribeLogsWithReconn(channel chan types.SubscriptionLog, filter types.LogFilter) *rpc.ReconnClientSubscription {
 	if params, err := client.genRPCParams(filter); err == nil {
 		return client.SubscribeWithReconn(client.getContext(), "cfx", channel, "logs", params[0])
 	}
-	return client.SubscribeWithReconn(client.getContext(), "cfx", channel, "logs", filter)
+	return client.SubscribeWithReconn(client.getContext(), "cfx", channel, "logs", uncheckedLogFilter{client, filter})
+}
+
+// uncheckedLogFilter is checked and completed when it's marshalled, which happens in every subscribe request.
+type uncheckedLogFilter struct {
+	client *Client
+	filter types.LogFilter
+}
+
+func (f uncheckedLogFilter) MarshalJSON() ([]byte, error) {
+	params, err := f.client.genRPCParams(f.filter)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(params[0])
 }
 
 // === helper methods ===

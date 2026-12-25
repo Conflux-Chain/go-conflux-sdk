@@ -288,6 +288,56 @@ func TestBulkSenderKeepsTransactionsWhenFailed(t *testing.T) {
 	assert.Same(t, tx, txs[1])
 }
 
+// The transactions failed to estimate are not changed, and the others are populated.
+func TestBulkSenderKeepsTransactionsFailedToEstimate(t *testing.T) {
+	key := "0x0101010101010101010101010101010101010101010101010101010101010101"
+	node := mockrpc.New(t, 1, 1)
+	node.Return("cfx_getNextNonce", "0x7")
+	node.Return("txpool_nextNonce", "0x7")
+	node.Handle("cfx_estimateGasAndCollateral", func([]json.RawMessage) (interface{}, error) { return nil, errors.New("reverted") })
+	var senders []string
+	node.Handle("cfx_sendRawTransaction", func(params []json.RawMessage) (interface{}, error) {
+		var raw hexutil.Bytes
+		if err := json.Unmarshal(params[0], &raw); err != nil {
+			return nil, err
+		}
+		tx := types.SignedTransaction{}
+		if err := tx.Decode(raw, 1); err != nil {
+			return nil, err
+		}
+		sender, err := tx.Sender(1)
+		senders = append(senders, sender.String())
+		return "0x1111111111111111111111111111111111111111111111111111111111111111", err
+	})
+	client := sdk.MustNewClient(node.URL)
+	am := sdk.NewPrivatekeyAccountManager([]string{key}, 1)
+	client.SetAccountManager(am)
+
+	to := cfxaddress.MustNewFromHex(contractAddress.GetHexAddress())
+	failed, good := &types.UnsignedTransaction{To: &to}, &types.UnsignedTransaction{To: &to}
+	good.Gas, good.StorageLimit = types.NewBigInt(21000), types.NewUint64(0)
+	original := *failed
+
+	sender := bulk.NewBulkSender(*client).AppendTransaction(failed).AppendTransaction(good)
+	_, err := sender.PopulateTransactions(types.NONCE_TYPE_NONCE)
+	estimateErrs, ok := err.(*bulk.ErrBulkEstimate)
+	assert.True(t, ok)
+	assert.Len(t, *estimateErrs, 1)
+	assert.Equal(t, original, *failed)
+	assert.Equal(t, uint64(7), good.Nonce.ToInt().Uint64())
+	assert.Equal(t, uint(1), uint(*good.ChainID))
+
+	// the failed one is still sent by the default account if it's fixed by user or the error is ignored
+	failed.Gas, failed.StorageLimit, failed.Nonce = types.NewBigInt(21000), types.NewUint64(0), types.NewBigInt(8)
+	failed.GasPrice, failed.Value, failed.EpochHeight = types.NewBigInt(1), types.NewBigInt(0), types.NewUint64(1)
+	_, txErrs, err := sender.SignAndSend()
+	assert.NoError(t, err)
+	assert.Equal(t, []error{nil, nil}, txErrs)
+	account := am.List()[0].String()
+	assert.Equal(t, []string{account, account}, senders)
+	assert.Nil(t, failed.From)
+}
+
 func TestBulkSenderSignsCompletedTransactions(t *testing.T) {
 	node := mockrpc.New(t, 1, 1)
 	node.Return("cfx_getNextNonce", "0x7")

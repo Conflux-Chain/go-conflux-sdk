@@ -9,9 +9,11 @@ import (
 	"net/http/httptest"
 	"net/http/httputil"
 	"net/url"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/Conflux-Chain/go-conflux-sdk/constants"
 	"github.com/Conflux-Chain/go-conflux-sdk/internal/mockrpc"
@@ -318,6 +320,67 @@ func TestRejectOtherNetworkInAllRequests(t *testing.T) {
 
 	_, err := client.SubscribeLogs(make(chan types.SubscriptionLog), types.LogFilter{Address: []types.Address{mainnet}})
 	assert.ErrorContains(t, err, "mismatch")
+}
+
+type mockLogsNode struct {
+	failures int32 // the times cfx_getStatus fails
+	filters  chan string
+}
+
+func (n *mockLogsNode) GetStatus() (map[string]string, error) {
+	if atomic.AddInt32(&n.failures, -1) >= 0 {
+		return nil, errors.New("node is busy")
+	}
+	return map[string]string{"chainId": "0x1", "networkId": "0x1"}, nil
+}
+
+func (n *mockLogsNode) Logs(ctx context.Context, filter json.RawMessage) (*rpc.Subscription, error) {
+	n.filters <- string(filter)
+	notifier, _ := rpc.NotifierFromContext(ctx)
+	return notifier.CreateSubscription(), nil
+}
+
+// The filter must not be sent before it's checked, even if failed to get the network at first.
+func TestSubscribeLogsWithReconnChecksNetwork(t *testing.T) {
+	subscribe := func(failures int32, address types.Address) (*mockLogsNode, *rpc.ReconnClientSubscription) {
+		node := &mockLogsNode{failures: failures, filters: make(chan string, 10)}
+		server := rpc.NewServer()
+		assert.NoError(t, server.RegisterName("cfx", node))
+		httpServer := httptest.NewServer(server.WebsocketHandler([]string{"*"}))
+		t.Cleanup(httpServer.Close)
+		t.Cleanup(server.Stop)
+
+		provider, err := providers.NewBaseProvider(context.Background(), "ws"+strings.TrimPrefix(httpServer.URL, "http"))
+		assert.NoError(t, err)
+		client, err := NewClientWithProvider(provider)
+		assert.NoError(t, err)
+		sub := client.SubscribeLogsWithReconn(make(chan types.SubscriptionLog), types.LogFilter{Address: []types.Address{address}})
+		return node, sub
+	}
+	receiveErr := func(sub *rpc.ReconnClientSubscription) string {
+		select {
+		case err := <-sub.Err():
+			return err.Error()
+		case <-time.After(10 * time.Second):
+			return "timeout"
+		}
+	}
+	hexAddress := "0x8000000000000000000000000000000000000001"
+	testnet := cfxaddress.MustNewFromHex(hexAddress, 1)
+
+	// failed before subscribing and in the first subscribe request, and completed when retrying
+	node, sub := subscribe(2, cfxaddress.MustNewFromHex(hexAddress))
+	assert.Contains(t, receiveErr(sub), "node is busy")
+	select {
+	case filter := <-node.filters:
+		assert.Contains(t, filter, testnet.String())
+	case <-time.After(10 * time.Second):
+		t.Error("not subscribed")
+	}
+
+	node, sub = subscribe(0, cfxaddress.MustNewFromHex(hexAddress, 1029))
+	assert.Contains(t, receiveErr(sub), "mismatch")
+	assert.Empty(t, node.filters)
 }
 
 // The access list is signed without network, so it must be checked before.
