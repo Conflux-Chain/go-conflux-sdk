@@ -197,7 +197,7 @@ func TestBulkSenderUsesNetworkOfClient(t *testing.T) {
 	assert.ErrorContains(t, err, "from address")
 }
 
-// The transactions may be changed or appended after populated.
+// The transactions may be changed after populated.
 func TestBulkSenderChecksNetworkBeforeSigning(t *testing.T) {
 	node := mockrpc.New(t, 1, 1)
 	node.Return("cfx_getNextNonce", "0x7")
@@ -224,37 +224,27 @@ func TestBulkSenderChecksNetworkBeforeSigning(t *testing.T) {
 		{func(tx *types.UnsignedTransaction) { tx.AccessList = types.AccessList{{Address: mainnetContract}} }, "1th transaction: invalid address in access list"},
 	}
 	for _, tc := range testCases {
-		for _, isAppend := range []bool{false, true} {
-			sent = 0
-			sender := bulk.NewBulkSender(*client)
-			for i := 0; i < 2; i++ {
-				to := contractAddress
-				tx := &types.UnsignedTransaction{To: &to}
-				tx.Gas, tx.StorageLimit = types.NewBigInt(21000), types.NewUint64(0)
-				if i == 0 || !isAppend {
-					sender.AppendTransaction(tx)
-				}
-			}
-			txs, err := sender.PopulateTransactions(types.NONCE_TYPE_NONCE)
-			assert.NoError(t, err)
-			if isAppend {
-				appended := *txs[0]
-				tc.update(&appended)
-				sender.AppendTransaction(&appended)
-			} else {
-				tc.update(txs[1])
-			}
-
-			hashes, _, err := sender.SignAndSend()
-			if tc.err == "" {
-				assert.NoError(t, err)
-				assert.Len(t, hashes, 2)
-				assert.Equal(t, 2, sent)
-				continue
-			}
-			assert.ErrorContains(t, err, tc.err)
-			assert.Equal(t, 0, sent)
+		sent = 0
+		sender := bulk.NewBulkSender(*client)
+		for i := 0; i < 2; i++ {
+			to := contractAddress
+			tx := &types.UnsignedTransaction{To: &to}
+			tx.Gas, tx.StorageLimit = types.NewBigInt(21000), types.NewUint64(0)
+			sender.AppendTransaction(tx)
 		}
+		txs, err := sender.PopulateTransactions(types.NONCE_TYPE_NONCE)
+		assert.NoError(t, err)
+		tc.update(txs[1])
+
+		hashes, _, err := sender.SignAndSend()
+		if tc.err == "" {
+			assert.NoError(t, err)
+			assert.Len(t, hashes, 2)
+			assert.Equal(t, 2, sent)
+			continue
+		}
+		assert.ErrorContains(t, err, tc.err)
+		assert.Equal(t, 0, sent)
 	}
 }
 
@@ -288,15 +278,14 @@ func TestBulkSenderKeepsTransactionsWhenFailed(t *testing.T) {
 	assert.Same(t, tx, txs[1])
 }
 
-// The transactions failed to estimate are not changed, and the others are populated.
-func TestBulkSenderKeepsTransactionsFailedToEstimate(t *testing.T) {
-	key := "0x0101010101010101010101010101010101010101010101010101010101010101"
+// newNodeRecordingNonces returns a node which reverts when estimating, and the nonces of transactions sent to it.
+func newNodeRecordingNonces(t *testing.T) (*mockrpc.Node, *[]uint64) {
+	nonces := new([]uint64)
 	node := mockrpc.New(t, 1, 1)
 	node.Return("cfx_getNextNonce", "0x7")
-	node.Return("txpool_nextNonce", "0x7")
+	node.Return("txpool_nextNonce", "0x9")
+	node.Return("cfx_getAccountPendingTransactions", map[string]interface{}{"pendingCount": "0x0", "pendingTransactions": []string{}})
 	node.Handle("cfx_estimateGasAndCollateral", func([]json.RawMessage) (interface{}, error) { return nil, errors.New("reverted") })
-	var senders []string
-	var nonces []uint64
 	node.Handle("cfx_sendRawTransaction", func(params []json.RawMessage) (interface{}, error) {
 		var raw hexutil.Bytes
 		if err := json.Unmarshal(params[0], &raw); err != nil {
@@ -306,284 +295,172 @@ func TestBulkSenderKeepsTransactionsFailedToEstimate(t *testing.T) {
 		if err := tx.Decode(raw, 1); err != nil {
 			return nil, err
 		}
-		sender, err := tx.Sender(1)
-		senders, nonces = append(senders, sender.String()), append(nonces, tx.UnsignedTransaction.Nonce.ToInt().Uint64())
-		return "0x1111111111111111111111111111111111111111111111111111111111111111", err
+		*nonces = append(*nonces, tx.UnsignedTransaction.Nonce.ToInt().Uint64())
+		return "0x1111111111111111111111111111111111111111111111111111111111111111", nil
 	})
-	client := sdk.MustNewClient(node.URL)
-	am := sdk.NewPrivatekeyAccountManager([]string{key}, 1)
-	client.SetAccountManager(am)
-
-	to := cfxaddress.MustNewFromHex(contractAddress.GetHexAddress())
-	failed, good := &types.UnsignedTransaction{To: &to}, &types.UnsignedTransaction{To: &to}
-	good.Gas, good.StorageLimit = types.NewBigInt(21000), types.NewUint64(0)
-	original := *failed
-
-	sender := bulk.NewBulkSender(*client).AppendTransaction(failed).AppendTransaction(good)
-	_, err := sender.PopulateTransactions(types.NONCE_TYPE_NONCE)
-	estimateErrs, ok := err.(*bulk.ErrBulkEstimate)
-	assert.True(t, ok)
-	assert.Len(t, *estimateErrs, 1)
-	assert.Equal(t, original, *failed)
-	assert.Equal(t, uint64(7), good.Nonce.ToInt().Uint64())
-	assert.Equal(t, uint(1), uint(*good.ChainID))
-
-	// nothing is sent if the error is ignored, otherwise the failed one is signed with nonce 0
-	assert.False(t, sender.IsPopulated())
-	_, _, err = sender.SignAndSend()
-	assert.ErrorContains(t, err, "reverted")
-	assert.Empty(t, senders)
-	assert.Equal(t, original, *failed)
-
-	// the missing fields are populated after it's fixed by user, and so are the ones of appended transaction
-	failed.Gas, failed.StorageLimit = types.NewBigInt(21000), types.NewUint64(0)
-	appended := &types.UnsignedTransaction{To: &to}
-	appended.Gas, appended.StorageLimit = types.NewBigInt(21000), types.NewUint64(0)
-	for i, tx := range []*types.UnsignedTransaction{nil, appended} {
-		if tx != nil {
-			assert.True(t, sender.IsPopulated())
-			sender.AppendTransaction(tx)
-		}
-		senders, nonces = nil, nil
-		assert.False(t, sender.IsPopulated())
-		_, txErrs, err := sender.SignAndSend()
-		assert.NoError(t, err)
-		assert.Equal(t, make([]error, i+2), txErrs)
-		for _, sender := range senders {
-			assert.Equal(t, am.List()[0].String(), sender)
-		}
-		// the nonces used by populated transactions are not reused
-		assert.Equal(t, []uint64{7, 8, 9}[:i+2], nonces)
-	}
+	return node, nonces
 }
 
-// The transactions of a sender are executed in the order of queue even if some of them are populated later.
-func TestBulkSenderKeepsOrderWhenPopulatedAgain(t *testing.T) {
-	node := mockrpc.New(t, 1, 1)
-	node.Return("cfx_getNextNonce", "0x7")
-	node.Return("txpool_nextNonce", "0x7")
-	node.Return("cfx_sendRawTransaction", "0x1111111111111111111111111111111111111111111111111111111111111111")
-	node.Handle("cfx_estimateGasAndCollateral", func([]json.RawMessage) (interface{}, error) { return nil, errors.New("reverted") })
+// None of transactions is changed or sent if failed to estimate any of them, and they can be populated again after corrected.
+func TestBulkSenderFailsToEstimate(t *testing.T) {
+	node, nonces := newNodeRecordingNonces(t)
 	client := sdk.MustNewClient(node.URL)
 	client.SetAccountManager(sdk.NewPrivatekeyAccountManager([]string{"0x0101010101010101010101010101010101010101010101010101010101010101"}, 1))
 
+	to := cfxaddress.MustNewFromHex(contractAddress.GetHexAddress())
+	sender := bulk.NewBulkSender(*client)
+	var txs, originals []*types.UnsignedTransaction
+	for i := 0; i < 4; i++ {
+		tx := &types.UnsignedTransaction{To: &to}
+		tx.StorageLimit = types.NewUint64(0)
+		if i%2 == 0 {
+			tx.Gas = types.NewBigInt(21000)
+		}
+		original := *tx
+		txs, originals = append(txs, tx), append(originals, &original)
+		sender.AppendTransaction(tx)
+	}
+	check := func(err error) {
+		estimateErrs, ok := err.(*bulk.ErrBulkEstimate)
+		assert.True(t, ok)
+		assert.Len(t, *estimateErrs, 2)
+		assert.ErrorContains(t, (*estimateErrs)[1], "reverted")
+		assert.ErrorContains(t, (*estimateErrs)[3], "reverted")
+		assert.Equal(t, originals, txs)
+		assert.False(t, sender.IsPopulated())
+		assert.Empty(t, *nonces)
+	}
+
+	populated, err := sender.PopulateTransactions(types.NONCE_TYPE_PENDING_NONCE)
+	assert.Nil(t, populated)
+	check(err)
+	_, _, err = sender.SignAndSend()
+	check(err)
+
+	// the queue is not frozen, and the nonce source specified by user is still used
+	txs[1].Gas, txs[3].Gas = types.NewBigInt(21000), types.NewBigInt(21000)
+	txs[3].Nonce = types.NewBigInt(10)
+	appended := &types.UnsignedTransaction{To: &to}
+	appended.Gas, appended.StorageLimit = types.NewBigInt(21000), types.NewUint64(0)
+	node.Handle("cfx_getAccountPendingTransactions", func([]json.RawMessage) (interface{}, error) { return nil, errors.New("not PENDING_NONCE") })
+	_, txErrs, err := sender.AppendTransaction(appended).SignAndSend()
+	assert.NoError(t, err)
+	assert.Equal(t, make([]error, 5), txErrs)
+	assert.Equal(t, []uint64{9, 11, 12, 10, 13}, *nonces)
+	assert.True(t, sender.IsPopulated())
+}
+
+// The queue, senders and nonces can't be changed after populated.
+func TestBulkSenderIsFrozenAfterPopulated(t *testing.T) {
+	node, nonces := newNodeRecordingNonces(t)
+	client := sdk.MustNewClient(node.URL)
+	am := sdk.NewPrivatekeyAccountManager([]string{"0x0101010101010101010101010101010101010101010101010101010101010101",
+		"0x0202020202020202020202020202020202020202020202020202020202020202"}, 1)
+	client.SetAccountManager(am)
+	account, another := am.List()[0], am.List()[1]
+	withoutNetwork := cfxaddress.MustNewFromHex(account.GetHexAddress())
+
 	newTx := func() *types.UnsignedTransaction {
 		tx := &types.UnsignedTransaction{To: &contractAddress}
-		tx.Gas, tx.StorageLimit = types.NewBigInt(21000), types.NewUint64(0)
+		tx.From, tx.Gas, tx.StorageLimit = &account, types.NewBigInt(21000), types.NewUint64(0)
 		return tx
 	}
-	// the nonces of before and after are generated, and the others are changed by user after generated
-	before, failed, after, replaced, modified, appended := newTx(), newTx(), newTx(), newTx(), newTx(), newTx()
-	failed.Gas = nil
-	sender := bulk.NewBulkSender(*client)
-	txs := []*types.UnsignedTransaction{before, failed, after, replaced, modified}
+	const frozen = "call Clear and append the transactions again"
+	for name, c := range map[string]struct {
+		change func(sender *bulk.BulkSender, txs []*types.UnsignedTransaction)
+		errs   []string
+	}{
+		"nothing": {func(*bulk.BulkSender, []*types.UnsignedTransaction) {}, nil},
+		"append": {func(sender *bulk.BulkSender, txs []*types.UnsignedTransaction) {
+			sender.AppendTransaction(newTx())
+		}, []string{"1 transactions are appended", frozen}},
+		"append with all fields": {func(sender *bulk.BulkSender, txs []*types.UnsignedTransaction) {
+			tx := *txs[2]
+			tx.Nonce = types.NewBigInt(10)
+			sender.AppendTransaction(&tx)
+		}, []string{"1 transactions are appended", frozen}},
+		"reorder": {func(_ *bulk.BulkSender, txs []*types.UnsignedTransaction) {
+			txs[1], txs[2] = txs[2], txs[1]
+		}, []string{"the 1th transaction is replaced", frozen}},
+		"sender":          {func(_ *bulk.BulkSender, txs []*types.UnsignedTransaction) { txs[1].From = &another }, []string{"the sender of the 1th", frozen}},
+		"sender in place": {func(_ *bulk.BulkSender, txs []*types.UnsignedTransaction) { *txs[1].From = another }, []string{"the sender of the 1th", frozen}},
+		"no sender":       {func(_ *bulk.BulkSender, txs []*types.UnsignedTransaction) { txs[1].From = nil }, []string{"the sender of the 1th", frozen}},
+		"same sender":     {func(_ *bulk.BulkSender, txs []*types.UnsignedTransaction) { txs[1].From = &withoutNetwork }, nil},
+		"generated nonce": {func(_ *bulk.BulkSender, txs []*types.UnsignedTransaction) { txs[2].Nonce = types.NewBigInt(20) }, []string{"the nonce of the 2th", frozen}},
+		"nonce in place":  {func(_ *bulk.BulkSender, txs []*types.UnsignedTransaction) { txs[2].Nonce.ToInt().SetUint64(20) }, []string{"the nonce of the 2th", frozen}},
+		"specified nonce": {func(_ *bulk.BulkSender, txs []*types.UnsignedTransaction) { txs[1].Nonce = types.NewBigInt(20) }, []string{"the nonce of the 1th", frozen}},
+		"no nonce":        {func(_ *bulk.BulkSender, txs []*types.UnsignedTransaction) { txs[2].Nonce = nil }, []string{"the nonce of the 2th", frozen}},
+		"same nonce":      {func(_ *bulk.BulkSender, txs []*types.UnsignedTransaction) { txs[2].Nonce = types.NewBigInt(9) }, nil},
+		// other fields can be changed but not removed
+		"gas":             {func(_ *bulk.BulkSender, txs []*types.UnsignedTransaction) { txs[1].Gas = types.NewBigInt(30000) }, nil},
+		"no gas":          {func(_ *bulk.BulkSender, txs []*types.UnsignedTransaction) { txs[1].Gas = nil }, []string{"1th transaction: missing gas"}},
+		"no storageLimit": {func(_ *bulk.BulkSender, txs []*types.UnsignedTransaction) { txs[1].StorageLimit = nil }, []string{"missing storageLimit"}},
+		"no epochHeight":  {func(_ *bulk.BulkSender, txs []*types.UnsignedTransaction) { txs[1].EpochHeight = nil }, []string{"missing epochHeight"}},
+		"no value":        {func(_ *bulk.BulkSender, txs []*types.UnsignedTransaction) { txs[1].Value = nil }, []string{"missing value"}},
+		"no gasPrice":     {func(_ *bulk.BulkSender, txs []*types.UnsignedTransaction) { txs[1].GasPrice = nil }, []string{"missing gasPrice"}},
+		"no type": {func(_ *bulk.BulkSender, txs []*types.UnsignedTransaction) {
+			txs[1].GasPrice, txs[1].MaxFeePerGas, txs[1].MaxPriorityFeePerGas = nil, types.NewBigInt(2), types.NewBigInt(1)
+		}, []string{"missing type"}},
+		"no maxFeePerGas": {func(_ *bulk.BulkSender, txs []*types.UnsignedTransaction) {
+			txs[1].Type, txs[1].GasPrice, txs[1].MaxPriorityFeePerGas = types.TRANSACTION_TYPE_1559.Ptr(), nil, types.NewBigInt(1)
+		}, []string{"missing maxFeePerGas"}},
+		"no maxPriorityFeePerGas": {func(_ *bulk.BulkSender, txs []*types.UnsignedTransaction) {
+			txs[1].Type, txs[1].GasPrice, txs[1].MaxFeePerGas = types.TRANSACTION_TYPE_1559.Ptr(), nil, types.NewBigInt(1)
+		}, []string{"missing maxPriorityFeePerGas"}},
+	} {
+		*nonces = nil
+		sender := bulk.NewBulkSender(*client)
+		for i := 0; i < 3; i++ {
+			from := account
+			tx := newTx()
+			tx.From = &from
+			if i == 1 {
+				tx.Nonce = types.NewBigInt(8)
+			}
+			sender.AppendTransaction(tx)
+		}
+		txs, err := sender.PopulateTransactions(types.NONCE_TYPE_NONCE)
+		assert.NoError(t, err, name)
+
+		c.change(sender, txs)
+		assert.True(t, sender.IsPopulated(), name)
+		_, err = sender.PopulateTransactions(types.NONCE_TYPE_NONCE)
+		assert.ErrorContains(t, err, "already populated", name)
+
+		_, txErrs, err := sender.SignAndSend()
+		if len(c.errs) == 0 {
+			assert.NoError(t, err, name)
+			assert.Equal(t, make([]error, 3), txErrs, name)
+			assert.Equal(t, []uint64{7, 8, 9}, *nonces, name)
+			continue
+		}
+		for _, expect := range c.errs {
+			assert.ErrorContains(t, err, expect, name)
+		}
+		assert.Empty(t, *nonces, name)
+	}
+
+	// a new queue is started by Clear, the transactions keep the populated nonces
+	sender := bulk.NewBulkSender(*client).AppendTransaction(newTx()).AppendTransaction(newTx())
+	txs, err := sender.PopulateTransactions(types.NONCE_TYPE_NONCE)
+	assert.NoError(t, err)
+	sender.Clear()
+	assert.False(t, sender.IsPopulated())
+	sender.AppendTransaction(newTx())
 	for _, tx := range txs {
 		sender.AppendTransaction(tx)
 	}
-	checkNonces := func(expect ...uint64) {
-		var actual []uint64
-		for _, tx := range txs {
-			if tx.Nonce == nil {
-				actual = append(actual, 0)
-			} else {
-				actual = append(actual, tx.Nonce.ToInt().Uint64())
-			}
-		}
-		assert.Equal(t, expect, actual)
-	}
-
-	_, err := sender.PopulateTransactions(types.NONCE_TYPE_NONCE)
-	assert.Error(t, err)
-	checkNonces(7, 0, 8, 9, 10)
-	replaced.Nonce = types.NewBigInt(9)
-	modified.Nonce.ToInt().SetUint64(20)
-
-	// failed again
-	_, _, err = sender.SignAndSend()
-	assert.Error(t, err)
-	checkNonces(7, 0, 8, 9, 20)
-
-	// another one failed, its nonce is generated again too
-	failed.Gas, after.Gas = types.NewBigInt(21000), nil
-	_, err = sender.PopulateTransactions(types.NONCE_TYPE_NONCE)
-	assert.Error(t, err)
-	checkNonces(7, 8, 0, 9, 20)
-
-	after.Gas = types.NewBigInt(21000)
+	*nonces = nil
+	node.Return("txpool_nextNonce", "0x7")
 	_, _, err = sender.SignAndSend()
 	assert.NoError(t, err)
-	checkNonces(7, 8, 10, 9, 20)
+	assert.Equal(t, []uint64{9, 7, 8}, *nonces)
 
-	// the nonces are never changed after sent, otherwise the transactions are executed twice
-	before.Nonce = nil
-	txs = append(txs, appended)
-	_, _, err = sender.AppendTransaction(appended).SignAndSend()
+	// the same transactions are sent if it's called again, for example the network is broken
+	*nonces = nil
+	_, _, err = sender.SignAndSend()
 	assert.NoError(t, err)
-	checkNonces(7, 8, 10, 9, 20, 11)
-}
-
-func TestBulkSenderGeneratesNoncesAgain(t *testing.T) {
-	account := sdk.NewPrivatekeyAccountManager([]string{"0x0101010101010101010101010101010101010101010101010101010101010101"}, 1)
-	for name, c := range map[string]struct {
-		first, second string  // the next nonces of node
-		explicit      *uint64 // the nonce set to the failed transaction by user
-		full          bool    // all fields of the failed transaction are set by user
-		reset         bool    // the generated nonces are set to nil by user
-		expect        []uint64
-		err           string
-	}{
-		"same":                       {first: "0x7", second: "0x7", expect: []uint64{7, 8, 9}},
-		"decreased":                  {first: "0x9", second: "0x7", expect: []uint64{7, 8, 9}},
-		"first is used":              {first: "0x7", second: "0x8", err: "nonce 7 generated for the 0th transaction is already used"},
-		"all are used":               {first: "0x7", second: "0x9", err: "nonce 7 generated for the 0th transaction is already used"},
-		"first is reset":             {first: "0x7", second: "0x8", reset: true, expect: []uint64{8, 9, 10}},
-		"conflict":                   {first: "0x7", second: "0x7", explicit: newUint64(8), expect: []uint64{7, 8, 9}},
-		"conflict with the first":    {first: "0x7", second: "0x7", explicit: newUint64(7), expect: []uint64{8, 7, 9}},
-		"conflict with all fields":   {first: "0x7", second: "0x7", explicit: newUint64(8), full: true, expect: []uint64{7, 8, 9}},
-		"no conflict":                {first: "0x7", second: "0x5", explicit: newUint64(20), full: true, expect: []uint64{7, 20, 8}},
-		"conflict with the used one": {first: "0x7", second: "0x9", explicit: newUint64(8), full: true, err: "already used"},
-	} {
-		node := mockrpc.New(t, 1, 1)
-		var nonces []uint64
-		node.Handle("cfx_sendRawTransaction", func(params []json.RawMessage) (interface{}, error) {
-			var raw hexutil.Bytes
-			if err := json.Unmarshal(params[0], &raw); err != nil {
-				return nil, err
-			}
-			tx := types.SignedTransaction{}
-			err := tx.Decode(raw, 1)
-			nonces = append(nonces, tx.UnsignedTransaction.Nonce.ToInt().Uint64())
-			return "0x1111111111111111111111111111111111111111111111111111111111111111", err
-		})
-		node.Handle("cfx_estimateGasAndCollateral", func([]json.RawMessage) (interface{}, error) { return nil, errors.New("reverted") })
-		setNextNonce := func(nonce string) {
-			node.Return("cfx_getNextNonce", nonce)
-			node.Return("txpool_nextNonce", nonce)
-		}
-		client := sdk.MustNewClient(node.URL)
-		client.SetAccountManager(account)
-
-		sender := bulk.NewBulkSender(*client)
-		txs := make([]*types.UnsignedTransaction, 3)
-		for i := range txs {
-			txs[i] = &types.UnsignedTransaction{To: &contractAddress}
-			txs[i].Gas, txs[i].StorageLimit = types.NewBigInt(21000), types.NewUint64(0)
-			sender.AppendTransaction(txs[i])
-		}
-		failed := txs[1]
-		failed.Gas = nil
-
-		setNextNonce(c.first)
-		_, err := sender.PopulateTransactions(types.NONCE_TYPE_NONCE)
-		assert.Error(t, err, name)
-		setNextNonce(c.second)
-
-		failed.Gas = types.NewBigInt(21000)
-		if c.explicit != nil {
-			failed.Nonce = types.NewBigInt(*c.explicit)
-		}
-		if c.reset {
-			txs[0].Nonce, txs[2].Nonce = nil, nil
-		}
-		if c.full {
-			failed.From, failed.ChainID, failed.GasPrice = &account.List()[0], types.NewUint(1), types.NewBigInt(1)
-			failed.Value, failed.EpochHeight = types.NewBigInt(0), types.NewUint64(1)
-		}
-		_, _, err = sender.SignAndSend()
-		if c.err != "" {
-			assert.ErrorContains(t, err, c.err, name)
-		} else {
-			assert.NoError(t, err, name)
-		}
-		assert.Equal(t, c.expect, nonces, name)
-	}
-}
-
-// The nonce generated for the original sender can't be used by the new one, and the following transactions are blocked if a
-// nonce is not used any more.
-func TestBulkSenderGeneratesNoncesAgainWhenChanged(t *testing.T) {
-	am := sdk.NewPrivatekeyAccountManager([]string{"0x0101010101010101010101010101010101010101010101010101010101010101",
-		"0x0202020202020202020202020202020202020202020202020202020202020202"}, 1)
-	a, b := am.List()[0], am.List()[1]
-
-	node := mockrpc.New(t, 1, 1)
-	nonces := map[string]string{a.String(): "0xa", b.String(): "0x2"}
-	for _, method := range []string{"cfx_getNextNonce", "txpool_nextNonce"} {
-		node.Handle(method, func(params []json.RawMessage) (interface{}, error) {
-			var address string
-			err := json.Unmarshal(params[0], &address)
-			return nonces[address], err
-		})
-	}
-	sent := make(map[string][]uint64)
-	node.Handle("cfx_sendRawTransaction", func(params []json.RawMessage) (interface{}, error) {
-		var raw hexutil.Bytes
-		if err := json.Unmarshal(params[0], &raw); err != nil {
-			return nil, err
-		}
-		tx := types.SignedTransaction{}
-		if err := tx.Decode(raw, 1); err != nil {
-			return nil, err
-		}
-		sender, err := tx.Sender(1)
-		sent[sender.String()] = append(sent[sender.String()], tx.UnsignedTransaction.Nonce.ToInt().Uint64())
-		return "0x1111111111111111111111111111111111111111111111111111111111111111", err
-	})
-	client := sdk.MustNewClient(node.URL)
-	client.SetAccountManager(am)
-
-	cases := map[string]struct {
-		first   *hexutil.Big // not nil if the nonce of the first transaction is specified as 10 by user
-		change  func(txs []*types.UnsignedTransaction)
-		expectA []uint64
-		expectB []uint64
-	}{
-		"sender":                      {nil, func(txs []*types.UnsignedTransaction) { txs[1].From = &b }, []uint64{10, 11}, []uint64{2, 3}},
-		"all senders":                 {nil, func(txs []*types.UnsignedTransaction) { txs[0].From, txs[1].From, txs[2].From = &b, &b, &b }, nil, []uint64{2, 3, 4, 5}},
-		"sender and nonce":            {nil, func(txs []*types.UnsignedTransaction) { txs[1].From, txs[1].Nonce = &b, types.NewBigInt(9) }, []uint64{10, 11}, []uint64{9, 2}},
-		"nonce of the first":          {nil, func(txs []*types.UnsignedTransaction) { txs[0].Nonce = types.NewBigInt(13) }, []uint64{13, 10, 11}, []uint64{2}},
-		"nonce in place":              {nil, func(txs []*types.UnsignedTransaction) { txs[1].Nonce.ToInt().SetUint64(13) }, []uint64{10, 13, 11}, []uint64{2}},
-		"nonce of the same":           {nil, func(txs []*types.UnsignedTransaction) { txs[1].Nonce = types.NewBigInt(11) }, []uint64{10, 11, 12}, []uint64{2}},
-		"specified nonce":             {types.NewBigInt(10), func(txs []*types.UnsignedTransaction) { txs[0].Nonce = types.NewBigInt(13) }, []uint64{13, 10, 11}, []uint64{2}},
-		"specified nonce in place":    {types.NewBigInt(10), func(txs []*types.UnsignedTransaction) { txs[0].Nonce.ToInt().SetUint64(13) }, []uint64{13, 10, 11}, []uint64{2}},
-		"sender of specified nonce":   {types.NewBigInt(10), func(txs []*types.UnsignedTransaction) { txs[0].From = &b }, []uint64{10, 11}, []uint64{10, 2}},
-		"specified nonce to generate": {types.NewBigInt(10), func(txs []*types.UnsignedTransaction) { txs[0].Nonce = nil }, []uint64{10, 11, 12}, []uint64{2}},
-	}
-	check := func(name string, populateAgain bool) {
-		c := cases[name]
-		sent = make(map[string][]uint64)
-		sender := bulk.NewBulkSender(*client)
-		var txs []*types.UnsignedTransaction
-		for _, from := range []types.Address{a, a, a, b} {
-			from := from
-			tx := &types.UnsignedTransaction{To: &contractAddress}
-			tx.From, tx.Gas, tx.StorageLimit = &from, types.NewBigInt(21000), types.NewUint64(0)
-			txs = append(txs, tx)
-			sender.AppendTransaction(tx)
-		}
-		if c.first != nil {
-			txs[0].Nonce = types.NewBigInt(10)
-		}
-		_, err := sender.PopulateTransactions(types.NONCE_TYPE_NONCE)
-		assert.NoError(t, err)
-		assert.True(t, sender.IsPopulated())
-
-		c.change(txs)
-		if populateAgain {
-			_, err = sender.PopulateTransactions(types.NONCE_TYPE_NONCE)
-			assert.NoError(t, err, name)
-			assert.True(t, sender.IsPopulated(), name)
-		}
-		_, _, err = sender.SignAndSend()
-		assert.NoError(t, err, name)
-		assert.True(t, sender.IsPopulated(), name)
-		assert.Equal(t, c.expectA, sent[a.String()], name)
-		assert.Equal(t, c.expectB, sent[b.String()], name)
-	}
-	for name := range cases {
-		check(name, false)
-		check(name, true)
-	}
+	assert.Equal(t, []uint64{9, 7, 8}, *nonces)
 }
 
 // The nonce can't be selected automatically if the status of pending transactions is unknown.
@@ -635,10 +512,6 @@ func TestBulkSenderFailsToGetPendingStatus(t *testing.T) {
 	check("unknown transaction status")
 	node.Handle("cfx_getAccountPendingTransactions", func([]json.RawMessage) (interface{}, error) { return nil, errors.New("node is busy") })
 	check("node is busy")
-}
-
-func newUint64(value uint64) *uint64 {
-	return &value
 }
 
 func TestBulkSenderPopulatesFeesByType(t *testing.T) {
@@ -737,21 +610,16 @@ func TestBulkSenderPopulatesFeesByType(t *testing.T) {
 		assert.Equal(t, tx.MaxPriorityFeePerGas, estimated.MaxPriorityFeePerGas)
 	}
 
-	// the batch is not populated again by appending a transaction with all fields
-	sender := newSender(node).AppendTransaction(newTx(nil, 0, 0, 0))
-	_, err = sender.PopulateTransactions(types.NONCE_TYPE_NONCE)
+	// the fees can be changed after populated, and nothing is requested again
+	sender := newSender(node).AppendTransaction(newTx(nil, 0, 0, 0)).AppendTransaction(newTx(dynamic, 0, 0, 0))
+	changed, err := sender.PopulateTransactions(types.NONCE_TYPE_NONCE)
 	assert.NoError(t, err)
-	account := sdk.NewPrivatekeyAccountManager([]string{"0x0101010101010101010101010101010101010101010101010101010101010101"}, 1).List()[0]
-	full := newTx(dynamic, 0, 9, 4)
-	full.From, full.Nonce, full.ChainID, full.Value, full.EpochHeight = &account, types.NewBigInt(8), types.NewUint(1), types.NewBigInt(0), types.NewUint64(1)
-	sender.AppendTransaction(full)
-	assert.True(t, sender.IsPopulated())
+	changed[0].GasPrice, changed[1].MaxFeePerGas = types.NewBigInt(6), types.NewBigInt(30)
 	requests = make(map[string]int)
 	_, txErrs, err := sender.SignAndSend()
 	assert.NoError(t, err)
 	assert.Equal(t, []error{nil, nil}, txErrs)
 	assert.Equal(t, map[string]int{"cfx_sendRawTransaction": 2}, requests)
-	assert.Nil(t, full.GasPrice)
 
 	// nothing is sent or changed if the fees can't be populated
 	nullFeeNode, nullBlockNode := newNode(map[string]string{"baseFeePerGas": "0xa"}), newNode(nil)
@@ -827,7 +695,7 @@ func TestBulkSenderSignsCompletedTransactions(t *testing.T) {
 	withoutNetwork := cfxaddress.MustNewFromHex(account.GetHexAddress())
 	original := withoutNetwork
 
-	// the appended transaction has no network of from address, and it's populated before signing if it has no chain ID
+	// the network of from address and the chain ID are removed after populated
 	signAndSend := func(managerNetworkID uint32, chainID *hexutil.Uint) error {
 		chainIDs = nil
 		client := sdk.MustNewClient(node.URL)
@@ -838,16 +706,11 @@ func TestBulkSenderSignsCompletedTransactions(t *testing.T) {
 		_, err := sender.PopulateTransactions(types.NONCE_TYPE_NONCE)
 		assert.NoError(t, err)
 
-		appended := *tx
-		appended.From, appended.ChainID = &withoutNetwork, chainID
-		sender.Clear()
-		_, err = sender.PopulateTransactions(types.NONCE_TYPE_NONCE)
-		assert.NoError(t, err)
-		_, txErrs, err := sender.AppendTransaction(&appended).SignAndSend()
+		tx.From, tx.ChainID = &withoutNetwork, chainID
+		_, txErrs, err := sender.SignAndSend()
 		for _, txErr := range txErrs {
 			assert.NoError(t, txErr)
 		}
-		assert.Equal(t, types.NewUint(1), appended.ChainID)
 		assert.Equal(t, original, withoutNetwork)
 		return err
 	}
