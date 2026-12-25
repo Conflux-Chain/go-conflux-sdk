@@ -478,6 +478,20 @@ func TestPopulateDynamicFees(t *testing.T) {
 	expect.FillByUnsignedTx(&legacy)
 	assert.Equal(t, expect, reused)
 
+	// the dynamic fees are not ignored silently by other types
+	estimated = types.CallRequest{}
+	for _, txType := range []*types.TransactionType{types.TRANSACTION_TYPE_LEGACY.Ptr(), types.TRANSACTION_TYPE_2930.Ptr()} {
+		for _, fees := range [][]*hexutil.Big{{types.NewBigInt(9), nil}, {nil, types.NewBigInt(4)}} {
+			rejected := newTxForSign(from)
+			rejected.Type, rejected.Gas, rejected.GasPrice = txType, nil, nil
+			rejected.MaxFeePerGas, rejected.MaxPriorityFeePerGas = fees[0], fees[1]
+			original := rejected
+			assert.ErrorContains(t, client.ApplyUnsignedTransactionDefault(&rejected), "for transaction of type")
+			assert.Equal(t, original, rejected)
+			assert.Equal(t, types.CallRequest{}, estimated)
+		}
+	}
+
 	// return error instead of panic
 	node.Return("cfx_maxPriorityFeePerGas", nil)
 	_, err := apply(dynamic, nil, nil)

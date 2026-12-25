@@ -920,12 +920,17 @@ func (client *Client) populateTxtypeAndGasPrice(tx *types.UnsignedTransaction) e
 		return errors.New("both gasPrice and (maxFeePerGas or maxPriorityFeePerGas) specified")
 	}
 
+	has1559 := tx.MaxFeePerGas != nil || tx.MaxPriorityFeePerGas != nil
+
+	// they are lost after signing, so the gas price may be larger than the one accepted by user
+	if has1559 && tx.Type != nil && *tx.Type != types.TRANSACTION_TYPE_1559 {
+		return errors.Errorf("maxFeePerGas or maxPriorityFeePerGas specified for transaction of type %v", *tx.Type)
+	}
+
 	if tx.GasPrice != nil && (tx.Type == nil || *tx.Type == types.TRANSACTION_TYPE_LEGACY) {
 		tx.Type = types.TRANSACTION_TYPE_LEGACY.Ptr()
 		return nil
 	}
-
-	has1559 := tx.MaxFeePerGas != nil || tx.MaxPriorityFeePerGas != nil
 
 	gasFeeData, err := client.getFeeData()
 	if err != nil {
