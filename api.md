@@ -780,7 +780,7 @@ func (client *Client) MustNewAddress(base32OrHex string) types.Address
 ```
 MustNewAddress create conflux address by base32 string or hex40 string, if
 base32OrHex is base32 and networkID is passed it will create cfx Address use
-networkID of current client. it will painc if error occured.
+networkID of current client. it will painc if error occurred.
 
 #### func (*Client) NewAddress
 
@@ -2277,7 +2277,7 @@ func MustNew(base32OrHex string, networkID ...uint32) Address
 ```
 MustNew create conflux address by base32 string or hex40 string, if base32OrHex
 is base32 and networkID is setted it will check if networkID match, it will
-painc if error occured.
+painc if error occurred.
 
 #### func  MustNewFromBase32
 
