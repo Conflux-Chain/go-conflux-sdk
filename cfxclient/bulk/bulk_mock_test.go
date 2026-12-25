@@ -14,6 +14,7 @@ import (
 	"github.com/Conflux-Chain/go-conflux-sdk/internal/mockrpc"
 	"github.com/Conflux-Chain/go-conflux-sdk/types"
 	"github.com/Conflux-Chain/go-conflux-sdk/types/cfxaddress"
+	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -254,6 +255,62 @@ func TestBulkSenderChecksNetworkBeforeSigning(t *testing.T) {
 			assert.Equal(t, 0, sent)
 		}
 	}
+}
+
+func TestBulkSenderSignsCompletedTransactions(t *testing.T) {
+	node := mockrpc.New(t, 1, 1)
+	node.Return("cfx_getNextNonce", "0x7")
+	node.Return("txpool_nextNonce", "0x7")
+	var chainIDs []*hexutil.Uint
+	node.Handle("cfx_sendRawTransaction", func(params []json.RawMessage) (interface{}, error) {
+		var raw hexutil.Bytes
+		if err := json.Unmarshal(params[0], &raw); err != nil {
+			return nil, err
+		}
+		tx := types.SignedTransaction{}
+		if err := tx.Decode(raw, 1); err != nil {
+			return nil, err
+		}
+		chainIDs = append(chainIDs, tx.UnsignedTransaction.ChainID)
+		return "0x1111111111111111111111111111111111111111111111111111111111111111", nil
+	})
+
+	key := "0x0101010101010101010101010101010101010101010101010101010101010101"
+	account := sdk.NewPrivatekeyAccountManager([]string{key}, 1).List()[0]
+	withoutNetwork := cfxaddress.MustNewFromHex(account.GetHexAddress())
+	original := withoutNetwork
+
+	// the appended transaction has neither chain ID nor the network of from address
+	signAndSend := func(managerNetworkID uint32) error {
+		chainIDs = nil
+		client := sdk.MustNewClient(node.URL)
+		client.SetAccountManager(sdk.NewPrivatekeyAccountManager([]string{key}, managerNetworkID))
+		tx := &types.UnsignedTransaction{To: &contractAddress}
+		tx.From, tx.Gas, tx.StorageLimit = &account, types.NewBigInt(21000), types.NewUint64(0)
+		sender := bulk.NewBulkSender(*client).AppendTransaction(tx)
+		_, err := sender.PopulateTransactions(types.NONCE_TYPE_NONCE)
+		assert.NoError(t, err)
+
+		appended := *tx
+		appended.From, appended.ChainID = &withoutNetwork, nil
+		sender.Clear()
+		_, err = sender.PopulateTransactions(types.NONCE_TYPE_NONCE)
+		assert.NoError(t, err)
+		_, txErrs, err := sender.AppendTransaction(&appended).SignAndSend()
+		for _, txErr := range txErrs {
+			assert.NoError(t, txErr)
+		}
+		assert.Nil(t, appended.ChainID)
+		assert.Equal(t, original, withoutNetwork)
+		return err
+	}
+
+	assert.NoError(t, signAndSend(1))
+	assert.Equal(t, []*hexutil.Uint{types.NewUint(1)}, chainIDs)
+
+	// the account manager belongs to another network
+	assert.ErrorContains(t, signAndSend(1029), "from address")
+	assert.Empty(t, chainIDs)
 }
 
 func TestGeneratedBulkBindingsWhenPackFails(t *testing.T) {

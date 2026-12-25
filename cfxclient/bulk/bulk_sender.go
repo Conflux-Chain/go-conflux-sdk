@@ -402,15 +402,23 @@ func (b *BulkSender) SignAndSend() (txHashes []*types.Hash, txErrors []error, er
 	if err != nil {
 		return nil, nil, errors.Wrap(err, "failed to get chain ID")
 	}
-	if _, _, err := b.checkNetworkAndChain(nil, networkID, chainID); err != nil {
+	froms, tos, err := b.checkNetworkAndChain(nil, networkID, chainID)
+	if err != nil {
 		return nil, nil, err
 	}
 
 	rawTxs := make([][]byte, len(b.unsignedTxs))
 
 	for i, utx := range b.unsignedTxs {
+		// sign the checked addresses, so that the account manager of another network rejects the from address too
+		tx := *utx
+		tx.From, tx.To = froms[i], tos[i]
+		if tx.ChainID == nil {
+			tx.ChainID = types.NewUint(uint(chainID))
+		}
+
 		var err error
-		rawTxs[i], err = b.signableCaller.GetAccountManager().SignTransaction(*utx)
+		rawTxs[i], err = b.signableCaller.GetAccountManager().SignTransaction(tx)
 		if err != nil {
 			return nil, nil, errors.Wrapf(err, "failed to encode the %vth transaction: %+v", i, utx)
 		}
