@@ -87,6 +87,9 @@ func (b *BulkSender) PopulateTransactions(nonceSource types.NonceType) ([]*types
 				b.generatedNonces = make(map[*types.UnsignedTransaction]generatedNonce)
 			}
 			b.generatedNonces[utx] = generatedNonce{nonceKey(txs[i].From), nonce, new(big.Int).Set(nonce.ToInt())}
+		} else if !b.isNonceGenerated(utx) {
+			// it's specified by user now, and the others are already generated according to it
+			delete(b.generatedNonces, utx)
 		}
 		*utx = *txs[i]
 	}
@@ -107,19 +110,21 @@ func (b *BulkSender) isNonceGenerated(utx *types.UnsignedTransaction) bool {
 }
 
 // sendersToGenerateNonces returns the senders who have transactions without nonce, or of which the generated nonce is also
-// used by another transaction. If the sender of transaction is changed after its nonce is generated, both the original one
-// and the current one are returned. The txs are the transactions in queue or their copies.
+// used by another transaction. If the nonce or sender of transaction is changed by user after its nonce is generated, the
+// original sender is returned too because the following transactions are blocked by the missing nonce.
+// The txs are the transactions in queue or their copies.
 func (b *BulkSender) sendersToGenerateNonces(txs []*types.UnsignedTransaction) map[string]bool {
 	senders := make(map[string]bool)
 	owners := make(map[string]*types.UnsignedTransaction)
 	for i, utx := range b.unsignedTxs {
 		user := nonceKey(txs[i].From)
-		if txs[i].Nonce == nil {
-			senders[user] = true
-			continue
+		generated, ok := b.generatedNonces[utx]
+		isSenderChanged := ok && generated.sender != user
+		if isSenderChanged || (ok && utx.Nonce != nil && generated.value.Cmp(utx.Nonce.ToInt()) != 0) {
+			senders[generated.sender] = true
 		}
-		if b.isNonceGenerated(utx) && b.generatedNonces[utx].sender != user {
-			senders[b.generatedNonces[utx].sender], senders[user] = true, true
+		if txs[i].Nonce == nil || (isSenderChanged && b.isNonceGenerated(utx)) {
+			senders[user] = true
 			continue
 		}
 		key := user + txs[i].Nonce.String()

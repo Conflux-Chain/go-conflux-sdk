@@ -494,8 +494,9 @@ func TestBulkSenderGeneratesNoncesAgain(t *testing.T) {
 	}
 }
 
-// The nonce generated for the original sender can't be used by the new one.
-func TestBulkSenderGeneratesNoncesAgainWhenSenderChanged(t *testing.T) {
+// The nonce generated for the original sender can't be used by the new one, and the following transactions are blocked if a
+// nonce is not used any more.
+func TestBulkSenderGeneratesNoncesAgainWhenChanged(t *testing.T) {
 	am := sdk.NewPrivatekeyAccountManager([]string{"0x0101010101010101010101010101010101010101010101010101010101010101",
 		"0x0202020202020202020202020202020202020202020202020202020202020202"}, 1)
 	a, b := am.List()[0], am.List()[1]
@@ -526,15 +527,20 @@ func TestBulkSenderGeneratesNoncesAgainWhenSenderChanged(t *testing.T) {
 	client := sdk.MustNewClient(node.URL)
 	client.SetAccountManager(am)
 
-	for name, c := range map[string]struct {
+	cases := map[string]struct {
 		change  func(txs []*types.UnsignedTransaction)
 		expectA []uint64
 		expectB []uint64
 	}{
-		"sender":           {func(txs []*types.UnsignedTransaction) { txs[1].From = &b }, []uint64{10, 11}, []uint64{2, 3}},
-		"all senders":      {func(txs []*types.UnsignedTransaction) { txs[0].From, txs[1].From, txs[2].From = &b, &b, &b }, nil, []uint64{2, 3, 4, 5}},
-		"sender and nonce": {func(txs []*types.UnsignedTransaction) { txs[1].From, txs[1].Nonce = &b, types.NewBigInt(9) }, []uint64{10, 12}, []uint64{9, 2}},
-	} {
+		"sender":             {func(txs []*types.UnsignedTransaction) { txs[1].From = &b }, []uint64{10, 11}, []uint64{2, 3}},
+		"all senders":        {func(txs []*types.UnsignedTransaction) { txs[0].From, txs[1].From, txs[2].From = &b, &b, &b }, nil, []uint64{2, 3, 4, 5}},
+		"sender and nonce":   {func(txs []*types.UnsignedTransaction) { txs[1].From, txs[1].Nonce = &b, types.NewBigInt(9) }, []uint64{10, 11}, []uint64{9, 2}},
+		"nonce of the first": {func(txs []*types.UnsignedTransaction) { txs[0].Nonce = types.NewBigInt(13) }, []uint64{13, 10, 11}, []uint64{2}},
+		"nonce in place":     {func(txs []*types.UnsignedTransaction) { txs[1].Nonce.ToInt().SetUint64(13) }, []uint64{10, 13, 11}, []uint64{2}},
+		"nonce of the same":  {func(txs []*types.UnsignedTransaction) { txs[1].Nonce = types.NewBigInt(11) }, []uint64{10, 11, 12}, []uint64{2}},
+	}
+	check := func(name string, populateAgain bool) {
+		c := cases[name]
 		sent = make(map[string][]uint64)
 		sender := bulk.NewBulkSender(*client)
 		var txs []*types.UnsignedTransaction
@@ -550,11 +556,20 @@ func TestBulkSenderGeneratesNoncesAgainWhenSenderChanged(t *testing.T) {
 		assert.True(t, sender.IsPopulated())
 
 		c.change(txs)
+		if populateAgain {
+			_, err = sender.PopulateTransactions(types.NONCE_TYPE_NONCE)
+			assert.NoError(t, err, name)
+			assert.True(t, sender.IsPopulated(), name)
+		}
 		_, _, err = sender.SignAndSend()
-		assert.NoError(t, err)
-		assert.True(t, sender.IsPopulated())
+		assert.NoError(t, err, name)
+		assert.True(t, sender.IsPopulated(), name)
 		assert.Equal(t, c.expectA, sent[a.String()], name)
 		assert.Equal(t, c.expectB, sent[b.String()], name)
+	}
+	for name := range cases {
+		check(name, false)
+		check(name, true)
 	}
 }
 
