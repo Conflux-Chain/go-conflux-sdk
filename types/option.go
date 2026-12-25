@@ -70,6 +70,12 @@ func (request *CallRequest) FillByUnsignedTx(tx *UnsignedTransaction) {
 		}
 
 		request.AccessList = tx.AccessList
+
+		if tx.Type != nil && *tx.Type == TRANSACTION_TYPE_1559 {
+			request.TransactionType = NewUint64(uint64(*tx.Type))
+			request.MaxFeePerGas = tx.MaxFeePerGas
+			request.MaxPriorityFeePerGas = tx.MaxPriorityFeePerGas
+		}
 	}
 }
 

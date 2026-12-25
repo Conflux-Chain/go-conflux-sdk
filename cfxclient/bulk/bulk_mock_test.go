@@ -353,8 +353,73 @@ func TestBulkSenderKeepsTransactionsFailedToEstimate(t *testing.T) {
 			assert.Equal(t, am.List()[0].String(), sender)
 		}
 		// the nonces used by populated transactions are not reused
-		assert.Equal(t, []uint64{8, 7, 9}[:i+2], nonces)
+		assert.Equal(t, []uint64{7, 8, 9}[:i+2], nonces)
 	}
+}
+
+// The transactions of a sender are executed in the order of queue even if some of them are populated later.
+func TestBulkSenderKeepsOrderWhenPopulatedAgain(t *testing.T) {
+	node := mockrpc.New(t, 1, 1)
+	node.Return("cfx_getNextNonce", "0x7")
+	node.Return("txpool_nextNonce", "0x7")
+	node.Return("cfx_sendRawTransaction", "0x1111111111111111111111111111111111111111111111111111111111111111")
+	node.Handle("cfx_estimateGasAndCollateral", func([]json.RawMessage) (interface{}, error) { return nil, errors.New("reverted") })
+	client := sdk.MustNewClient(node.URL)
+	client.SetAccountManager(sdk.NewPrivatekeyAccountManager([]string{"0x0101010101010101010101010101010101010101010101010101010101010101"}, 1))
+
+	newTx := func() *types.UnsignedTransaction {
+		tx := &types.UnsignedTransaction{To: &contractAddress}
+		tx.Gas, tx.StorageLimit = types.NewBigInt(21000), types.NewUint64(0)
+		return tx
+	}
+	// the nonces of before and after are generated, and the others are changed by user after generated
+	before, failed, after, replaced, modified, appended := newTx(), newTx(), newTx(), newTx(), newTx(), newTx()
+	failed.Gas = nil
+	sender := bulk.NewBulkSender(*client)
+	txs := []*types.UnsignedTransaction{before, failed, after, replaced, modified}
+	for _, tx := range txs {
+		sender.AppendTransaction(tx)
+	}
+	checkNonces := func(expect ...uint64) {
+		var actual []uint64
+		for _, tx := range txs {
+			if tx.Nonce == nil {
+				actual = append(actual, 0)
+			} else {
+				actual = append(actual, tx.Nonce.ToInt().Uint64())
+			}
+		}
+		assert.Equal(t, expect, actual)
+	}
+
+	_, err := sender.PopulateTransactions(types.NONCE_TYPE_NONCE)
+	assert.Error(t, err)
+	checkNonces(7, 0, 8, 9, 10)
+	replaced.Nonce = types.NewBigInt(9)
+	modified.Nonce.ToInt().SetUint64(20)
+
+	// failed again
+	_, _, err = sender.SignAndSend()
+	assert.Error(t, err)
+	checkNonces(7, 0, 8, 9, 20)
+
+	// another one failed, its nonce is generated again too
+	failed.Gas, after.Gas = types.NewBigInt(21000), nil
+	_, err = sender.PopulateTransactions(types.NONCE_TYPE_NONCE)
+	assert.Error(t, err)
+	checkNonces(7, 8, 0, 9, 20)
+
+	after.Gas = types.NewBigInt(21000)
+	_, _, err = sender.SignAndSend()
+	assert.NoError(t, err)
+	checkNonces(7, 8, 10, 9, 20)
+
+	// the nonces are never changed after sent, otherwise the transactions are executed twice
+	before.Nonce = nil
+	txs = append(txs, appended)
+	_, _, err = sender.AppendTransaction(appended).SignAndSend()
+	assert.NoError(t, err)
+	checkNonces(7, 8, 10, 9, 20, 11)
 }
 
 func TestBulkSenderPopulatesFeesByType(t *testing.T) {
@@ -412,9 +477,50 @@ func TestBulkSenderPopulatesFeesByType(t *testing.T) {
 			[]*hexutil.Big{c.tx.GasPrice, c.tx.MaxFeePerGas, c.tx.MaxPriorityFeePerGas})
 	}
 
+	// only the missing fees are requested, and the values are not shared by transactions
+	for _, c := range []struct {
+		maxFee, priorityFee uint64
+		method              string
+	}{{0, 4, "cfx_maxPriorityFeePerGas"}, {9, 0, "cfx_getBlockByEpochNumber"}} {
+		requests = make(map[string]int)
+		_, err := newSender(node).AppendTransaction(newTx(dynamic, 0, c.maxFee, c.priorityFee)).PopulateTransactions(types.NONCE_TYPE_NONCE)
+		assert.NoError(t, err)
+		assert.Zero(t, requests[c.method])
+	}
+	txs := []*types.UnsignedTransaction{newTx(dynamic, 0, 0, 0), newTx(dynamic, 0, 0, 0), newTx(dynamic, 6, 0, 0), newTx(nil, 0, 0, 0), newTx(nil, 0, 0, 0)}
+	independent := newSender(node)
+	for _, tx := range txs {
+		independent.AppendTransaction(tx)
+	}
+	_, err := independent.PopulateTransactions(types.NONCE_TYPE_NONCE)
+	assert.NoError(t, err)
+	txs[0].MaxPriorityFeePerGas.ToInt().SetUint64(1)
+	txs[2].MaxPriorityFeePerGas.ToInt().SetUint64(1)
+	txs[3].GasPrice.ToInt().SetUint64(1)
+	*txs[3].EpochHeight = 1
+	assert.Equal(t, types.NewBigInt(3), txs[1].MaxPriorityFeePerGas)
+	assert.Equal(t, types.NewBigInt(6), txs[2].MaxFeePerGas)
+	assert.Equal(t, types.NewBigInt(5), txs[4].GasPrice)
+	assert.Equal(t, types.NewUint64(100), txs[4].EpochHeight)
+
+	// the gas is estimated with the populated fees
+	var estimated types.CallRequest
+	node.Handle("cfx_estimateGasAndCollateral", func(params []json.RawMessage) (interface{}, error) {
+		estimated = types.CallRequest{}
+		return map[string]string{"gasLimit": "0x5208", "gasUsed": "0x5208", "storageCollateralized": "0x0"}, json.Unmarshal(params[0], &estimated)
+	})
+	for _, tx := range []*types.UnsignedTransaction{newTx(dynamic, 0, 0, 25), newTx(dynamic, 0, 9, 4)} {
+		tx.Gas = nil
+		_, err := newSender(node).AppendTransaction(tx).PopulateTransactions(types.NONCE_TYPE_NONCE)
+		assert.NoError(t, err)
+		assert.Equal(t, types.NewUint64(2), estimated.TransactionType)
+		assert.Equal(t, tx.MaxFeePerGas, estimated.MaxFeePerGas)
+		assert.Equal(t, tx.MaxPriorityFeePerGas, estimated.MaxPriorityFeePerGas)
+	}
+
 	// the batch is not populated again by appending a transaction with all fields
 	sender := newSender(node).AppendTransaction(newTx(nil, 0, 0, 0))
-	_, err := sender.PopulateTransactions(types.NONCE_TYPE_NONCE)
+	_, err = sender.PopulateTransactions(types.NONCE_TYPE_NONCE)
 	assert.NoError(t, err)
 	account := sdk.NewPrivatekeyAccountManager([]string{"0x0101010101010101010101010101010101010101010101010101010101010101"}, 1).List()[0]
 	full := newTx(dynamic, 0, 9, 4)

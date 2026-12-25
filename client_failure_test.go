@@ -444,6 +444,24 @@ func TestPopulateDynamicFees(t *testing.T) {
 		}
 	}
 
+	// the gas is estimated with the fees specified by user, which are completed because the node requires maxFeePerGas
+	var estimated types.CallRequest
+	node.Handle("cfx_estimateGasAndCollateral", func(params []json.RawMessage) (interface{}, error) {
+		estimated = types.CallRequest{}
+		return map[string]string{"gasLimit": "0x5208", "gasUsed": "0x5208", "storageCollateralized": "0x0"}, json.Unmarshal(params[0], &estimated)
+	})
+	for _, priorityFee := range []*hexutil.Big{nil, types.NewBigInt(25)} {
+		tx := newTxForSign(from)
+		tx.Gas, tx.GasPrice, tx.MaxPriorityFeePerGas = nil, nil, priorityFee
+		assert.NoError(t, client.ApplyUnsignedTransactionDefault(&tx))
+		assert.Equal(t, dynamic, tx.Type)
+		assert.Equal(t, priorityFee, estimated.MaxPriorityFeePerGas)
+		if priorityFee != nil {
+			assert.Equal(t, types.NewUint64(2), estimated.TransactionType)
+			assert.Equal(t, types.NewBigInt(45), estimated.MaxFeePerGas)
+		}
+	}
+
 	// return error instead of panic
 	node.Return("cfx_maxPriorityFeePerGas", nil)
 	_, err := apply(dynamic, nil, nil)

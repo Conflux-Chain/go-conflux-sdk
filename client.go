@@ -875,6 +875,14 @@ func (client *Client) applyUnsignedTransactionDefault(tx *types.UnsignedTransact
 			tx.EpochHeight = types.NewUint64(epoch.ToInt().Uint64())
 		}
 
+		// The node rejects to estimate with maxPriorityFeePerGas only, so complete the fees specified by user before estimating.
+		hasDynamicFees := tx.MaxFeePerGas != nil || tx.MaxPriorityFeePerGas != nil
+		if hasDynamicFees {
+			if err := client.populateTxtypeAndGasPrice(tx); err != nil {
+				return err
+			}
+		}
+
 		// The gas and storage limit may be influnced by all fileds of transaction ,so set them at last step.
 		if tx.StorageLimit == nil || tx.Gas == nil {
 			callReq := new(types.CallRequest)
@@ -894,8 +902,10 @@ func (client *Client) applyUnsignedTransactionDefault(tx *types.UnsignedTransact
 			}
 		}
 
-		if err := client.populateTxtypeAndGasPrice(tx); err != nil {
-			return err
+		if !hasDynamicFees {
+			if err := client.populateTxtypeAndGasPrice(tx); err != nil {
+				return err
+			}
 		}
 
 		tx.ApplyDefault()
@@ -947,7 +957,7 @@ func (client *Client) populateTxtypeAndGasPrice(tx *types.UnsignedTransaction) e
 	if *tx.Type == types.TRANSACTION_TYPE_1559 {
 		if tx.GasPrice != nil {
 			tx.MaxFeePerGas = tx.GasPrice
-			tx.MaxPriorityFeePerGas = tx.GasPrice
+			tx.MaxPriorityFeePerGas = types.NewBigIntByRaw(new(big.Int).Set(tx.GasPrice.ToInt()))
 			tx.GasPrice = nil
 			return nil
 		}
