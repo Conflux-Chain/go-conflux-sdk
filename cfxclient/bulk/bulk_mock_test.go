@@ -296,6 +296,7 @@ func TestBulkSenderKeepsTransactionsFailedToEstimate(t *testing.T) {
 	node.Return("txpool_nextNonce", "0x7")
 	node.Handle("cfx_estimateGasAndCollateral", func([]json.RawMessage) (interface{}, error) { return nil, errors.New("reverted") })
 	var senders []string
+	var nonces []uint64
 	node.Handle("cfx_sendRawTransaction", func(params []json.RawMessage) (interface{}, error) {
 		var raw hexutil.Bytes
 		if err := json.Unmarshal(params[0], &raw); err != nil {
@@ -306,7 +307,7 @@ func TestBulkSenderKeepsTransactionsFailedToEstimate(t *testing.T) {
 			return nil, err
 		}
 		sender, err := tx.Sender(1)
-		senders = append(senders, sender.String())
+		senders, nonces = append(senders, sender.String()), append(nonces, tx.UnsignedTransaction.Nonce.ToInt().Uint64())
 		return "0x1111111111111111111111111111111111111111111111111111111111111111", err
 	})
 	client := sdk.MustNewClient(node.URL)
@@ -327,15 +328,33 @@ func TestBulkSenderKeepsTransactionsFailedToEstimate(t *testing.T) {
 	assert.Equal(t, uint64(7), good.Nonce.ToInt().Uint64())
 	assert.Equal(t, uint(1), uint(*good.ChainID))
 
-	// the failed one is still sent by the default account if it's fixed by user or the error is ignored
-	failed.Gas, failed.StorageLimit, failed.Nonce = types.NewBigInt(21000), types.NewUint64(0), types.NewBigInt(8)
-	failed.GasPrice, failed.Value, failed.EpochHeight = types.NewBigInt(1), types.NewBigInt(0), types.NewUint64(1)
-	_, txErrs, err := sender.SignAndSend()
-	assert.NoError(t, err)
-	assert.Equal(t, []error{nil, nil}, txErrs)
-	account := am.List()[0].String()
-	assert.Equal(t, []string{account, account}, senders)
-	assert.Nil(t, failed.From)
+	// nothing is sent if the error is ignored, otherwise the failed one is signed with nonce 0
+	assert.False(t, sender.IsPopulated())
+	_, _, err = sender.SignAndSend()
+	assert.ErrorContains(t, err, "reverted")
+	assert.Empty(t, senders)
+	assert.Equal(t, original, *failed)
+
+	// the missing fields are populated after it's fixed by user, and so are the ones of appended transaction
+	failed.Gas, failed.StorageLimit = types.NewBigInt(21000), types.NewUint64(0)
+	appended := &types.UnsignedTransaction{To: &to}
+	appended.Gas, appended.StorageLimit = types.NewBigInt(21000), types.NewUint64(0)
+	for i, tx := range []*types.UnsignedTransaction{nil, appended} {
+		if tx != nil {
+			assert.True(t, sender.IsPopulated())
+			sender.AppendTransaction(tx)
+		}
+		senders, nonces = nil, nil
+		assert.False(t, sender.IsPopulated())
+		_, txErrs, err := sender.SignAndSend()
+		assert.NoError(t, err)
+		assert.Equal(t, make([]error, i+2), txErrs)
+		for _, sender := range senders {
+			assert.Equal(t, am.List()[0].String(), sender)
+		}
+		// the nonces used by populated transactions are not reused
+		assert.Equal(t, []uint64{8, 7, 9}[:i+2], nonces)
+	}
 }
 
 func TestBulkSenderSignsCompletedTransactions(t *testing.T) {
@@ -361,8 +380,8 @@ func TestBulkSenderSignsCompletedTransactions(t *testing.T) {
 	withoutNetwork := cfxaddress.MustNewFromHex(account.GetHexAddress())
 	original := withoutNetwork
 
-	// the appended transaction has neither chain ID nor the network of from address
-	signAndSend := func(managerNetworkID uint32) error {
+	// the appended transaction has no network of from address, and it's populated before signing if it has no chain ID
+	signAndSend := func(managerNetworkID uint32, chainID *hexutil.Uint) error {
 		chainIDs = nil
 		client := sdk.MustNewClient(node.URL)
 		client.SetAccountManager(sdk.NewPrivatekeyAccountManager([]string{key}, managerNetworkID))
@@ -373,7 +392,7 @@ func TestBulkSenderSignsCompletedTransactions(t *testing.T) {
 		assert.NoError(t, err)
 
 		appended := *tx
-		appended.From, appended.ChainID = &withoutNetwork, nil
+		appended.From, appended.ChainID = &withoutNetwork, chainID
 		sender.Clear()
 		_, err = sender.PopulateTransactions(types.NONCE_TYPE_NONCE)
 		assert.NoError(t, err)
@@ -381,17 +400,19 @@ func TestBulkSenderSignsCompletedTransactions(t *testing.T) {
 		for _, txErr := range txErrs {
 			assert.NoError(t, txErr)
 		}
-		assert.Nil(t, appended.ChainID)
+		assert.Equal(t, types.NewUint(1), appended.ChainID)
 		assert.Equal(t, original, withoutNetwork)
 		return err
 	}
 
-	assert.NoError(t, signAndSend(1))
-	assert.Equal(t, []*hexutil.Uint{types.NewUint(1)}, chainIDs)
+	for _, chainID := range []*hexutil.Uint{nil, types.NewUint(1)} {
+		assert.NoError(t, signAndSend(1, chainID))
+		assert.Equal(t, []*hexutil.Uint{types.NewUint(1)}, chainIDs)
 
-	// the account manager belongs to another network
-	assert.ErrorContains(t, signAndSend(1029), "from address")
-	assert.Empty(t, chainIDs)
+		// the account manager belongs to another network
+		assert.ErrorContains(t, signAndSend(1029, chainID), "from address")
+		assert.Empty(t, chainIDs)
+	}
 }
 
 func TestGeneratedBulkBindingsWhenPackFails(t *testing.T) {

@@ -25,6 +25,7 @@ Behavior changes, please check them before upgrading
 -   Addresses passed to RPCs and transactions are not modified any more, the network is completed in their copies
 -   `ApplyUnsignedTransactionDefault` and `BulkSender.PopulateTransactions` do not change the transactions if they return error. If only some transactions failed to estimate, `BulkSender` populates the others
 -   `BulkSender` uses the network ID and chain ID of client, which may be set by `SetNetworkId` and `SetChainId`, instead of the ones responded by node. It checks all transactions before signing, and sends none of them if any belongs to another network or chain
+-   `BulkSender.SignAndSend` populates the transactions appended after `PopulateTransactions` or failed to estimate, and sends none of them if failed again. They were signed with empty fields before, such as nonce 0. `BulkSender.IsPopulated` returns false for them
 -   `BatchGetTxByHashes` returns nil for transactions not found instead of empty ones
 -   `BatchGetTxByHashes`, `BatchGetBlockSummarys` and `BatchGetBlockSummarysByNumber` return error without result if any request of the batch failed, the failed ones were returned as empty or missing values without error before. Use `bulk.BulkCaller` to get the result and error of each request
 -   `bind.CreateAddress` calculates the contract address by the rule of core space, and the result has the same network as the sender

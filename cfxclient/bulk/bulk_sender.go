@@ -19,6 +19,7 @@ type BulkSender struct {
 	unsignedTxs        []*types.UnsignedTransaction
 	bulkEstimateErrors *ErrBulkEstimate
 	isPopulated        bool
+	nonceSource        types.NonceType // the one used by last population
 }
 
 // NewBulkSender creates new bulk sender instance
@@ -68,7 +69,7 @@ func (b *BulkSender) PopulateTransactions(nonceSource types.NonceType) ([]*types
 	}
 
 	// return results, estimatErrs
-	b.isPopulated = true
+	b.isPopulated, b.nonceSource = true, nonceSource
 	if estimateErrs != nil {
 		b.bulkEstimateErrors = estimateErrs
 		return b.unsignedTxs, b.bulkEstimateErrors
@@ -108,14 +109,12 @@ func (b *BulkSender) populateCompleted(nonceSource types.NonceType, gasPrice *he
 
 		if utx.Nonce == nil {
 			from := nonceKey(utx.From)
-			utx.Nonce = (*hexutil.Big)(userNextNonceCache[from])
 			// avoid to reuse user used nonce, increase it if transactions used the nonce in cache
-			for {
+			for b.checkIsNonceUsed(userUsedNoncesMap, utx.From, (*hexutil.Big)(userNextNonceCache[from])) {
 				userNextNonceCache[from] = big.NewInt(0).Add(userNextNonceCache[from], big.NewInt(1))
-				if !b.checkIsNonceUsed(userUsedNoncesMap, utx.From, (*hexutil.Big)(userNextNonceCache[from])) {
-					break
-				}
 			}
+			utx.Nonce = (*hexutil.Big)(userNextNonceCache[from])
+			userNextNonceCache[from] = big.NewInt(0).Add(userNextNonceCache[from], big.NewInt(1))
 		}
 	}
 	return estimateErrs, nil
@@ -388,17 +387,33 @@ func (b *BulkSender) Clear() {
 	b.isPopulated = false
 }
 
+// IsPopulated returns true if all transactions in queue are populated. It's false if there are transactions appended
+// after populated or failed to estimate, unless all fields of them are set by user.
 func (b *BulkSender) IsPopulated() bool {
-	return b.isPopulated
+	if !b.isPopulated {
+		return false
+	}
+	for _, utx := range b.unsignedTxs {
+		if utx.From == nil || utx.ChainID == nil || utx.Nonce == nil || utx.GasPrice == nil || utx.Gas == nil ||
+			utx.StorageLimit == nil || utx.EpochHeight == nil || utx.Value == nil {
+			return false
+		}
+	}
+	return true
 }
 
 // SignAndSend signs and sends all unsigned transactions in queue by rpc call "batch" on one request
 // and returns the result of sending transactions.
 // If there is any error on rpc "batch", it will be returned with err not nil.
 // If there is no error on rpc "batch", it will return the txHashes or txErrors of sending transactions.
+// The transactions not populated are populated first, and none of transactions is sent if failed to populate any of them.
 func (b *BulkSender) SignAndSend() (txHashes []*types.Hash, txErrors []error, err error) {
 	if !b.IsPopulated() {
-		_, err := b.PopulateTransactions(types.NONCE_TYPE_AUTO)
+		nonceSource := types.NONCE_TYPE_AUTO
+		if b.isPopulated {
+			nonceSource = b.nonceSource
+		}
+		_, err := b.PopulateTransactions(nonceSource)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -413,17 +428,7 @@ func (b *BulkSender) SignAndSend() (txHashes []*types.Hash, txErrors []error, er
 	if err != nil {
 		return nil, nil, errors.Wrap(err, "failed to get chain ID")
 	}
-	// the from address may be empty if it's appended after populated or failed to estimate
-	var defaultAccount *types.Address
-	for _, utx := range b.unsignedTxs {
-		if utx.From == nil {
-			if defaultAccount, err = b.signableCaller.GetAccountManager().GetDefault(); err != nil {
-				return nil, nil, errors.Wrap(err, "failed to get default account")
-			}
-			break
-		}
-	}
-	txs, err := b.completeTransactions(defaultAccount, networkID, chainID)
+	txs, err := b.completeTransactions(nil, networkID, chainID)
 	if err != nil {
 		return nil, nil, err
 	}
