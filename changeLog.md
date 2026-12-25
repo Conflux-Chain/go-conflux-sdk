@@ -21,7 +21,7 @@ Fixes
 
 Behavior changes, please check them before upgrading
 -   Addresses with invalid CIP-37 network prefixes are rejected, such as `net1`, `net1029`, `net017` and `net0x405`
--   Return error when the network of an address or the chain ID of a transaction is different from the one of client or account manager when signing, sending transactions or calling RPCs. `Address.CompleteByNetworkID` returns error in this case, and `Address.ToHex` returns the completed network ID
+-   Return error when the network of an address or the chain ID of a transaction is different from the one of client or account manager when signing, sending transactions or calling RPCs, including the addresses in access lists, log filters and trace filters. `Address.CompleteByNetworkID` returns error in this case, and `Address.ToHex` returns the completed network ID
 -   Addresses passed to RPCs and transactions are not modified any more, the network is completed in their copies
 -   `BulkSender` uses the network ID and chain ID of client, which may be set by `SetNetworkId` and `SetChainId`, instead of the ones responded by node. It checks all transactions before signing, and sends none of them if any belongs to another network or chain
 -   `BatchGetTxByHashes` returns nil for transactions not found instead of empty ones

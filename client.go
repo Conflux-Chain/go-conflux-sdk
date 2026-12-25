@@ -8,7 +8,6 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"sync/atomic"
 
 	"math/big"
 	"time"
@@ -342,14 +341,28 @@ func (client *Client) GetNetworkID() (uint32, error) {
 		return *client.networkID, nil
 	}
 
+	if err := client.cacheIDs(); err != nil {
+		return 0, err
+	}
+	return *client.networkID, nil
+}
+
+// cacheIDs caches the network ID and chain ID by a single request, and keeps the ones which are already set.
+func (client *Client) cacheIDs() error {
 	status, err := client.GetStatus()
 	if err != nil {
-		return 0, errors.Wrap(err, "failed to get status")
+		return errors.Wrap(err, "failed to get status")
 	}
 
-	client.networkID = new(uint32)
-	atomic.StoreUint32(client.networkID, uint32(status.NetworkID))
-	return *client.networkID, nil
+	if client.networkID == nil {
+		networkID := uint32(status.NetworkID)
+		client.networkID = &networkID
+	}
+	if client.chainID == nil {
+		chainID := uint32(status.ChainID)
+		client.chainID = &chainID
+	}
+	return nil
 }
 
 // GetNetworkIDCached returns chached networkID created when new client
@@ -363,13 +376,9 @@ func (client *Client) GetChainID() (uint32, error) {
 		return *client.chainID, nil
 	}
 
-	status, err := client.GetStatus()
-	if err != nil {
-		return 0, errors.Wrap(err, "failed to get status")
+	if err := client.cacheIDs(); err != nil {
+		return 0, err
 	}
-
-	client.chainID = new(uint32)
-	atomic.StoreUint32(client.chainID, uint32(status.ChainID))
 	return *client.chainID, nil
 }
 
@@ -811,19 +820,14 @@ func (client *Client) ApplyUnsignedTransactionDefault(tx *types.UnsignedTransact
 				from = defaultAccount
 			}
 		}
-		from, err = addressutil.CompletedCopy(from, networkID)
+		// change tx after all checks, so that it's not bound to the network of client if it's rejected
+		completed := *tx
+		completed.From = from
+		completed, err = addressutil.CompleteTransaction(completed, networkID, chainID)
 		if err != nil {
-			return errors.Wrap(err, "invalid from address")
+			return err
 		}
-		to, err := addressutil.CompletedCopy(tx.To, networkID)
-		if err != nil {
-			return errors.Wrap(err, "invalid to address")
-		}
-		if tx.ChainID != nil && uint64(*tx.ChainID) != uint64(chainID) {
-			return errors.Errorf("chain ID mismatch, expect %v, actual %v", chainID, uint64(*tx.ChainID))
-		}
-		// set them after all checks, so that tx is not bound to the network of client if it's rejected
-		tx.From, tx.To = from, to
+		*tx = completed
 
 		if tx.Nonce == nil {
 			nonce, err := client.GetNextUsableNonce(*tx.From)
@@ -832,11 +836,6 @@ func (client *Client) ApplyUnsignedTransactionDefault(tx *types.UnsignedTransact
 			}
 			tmp := hexutil.Big(*nonce)
 			tx.Nonce = &tmp
-		}
-
-		if tx.ChainID == nil {
-			chainID := hexutil.Uint(chainID)
-			tx.ChainID = &chainID
 		}
 
 		if tx.EpochHeight == nil {
@@ -1325,7 +1324,11 @@ func (client *Client) SubscribeEpochs(channel chan types.WebsocketEpochResponse,
 
 // SubscribeLogs subscribes all logs matching a certain filter, in order.
 func (client *Client) SubscribeLogs(channel chan types.SubscriptionLog, filter types.LogFilter) (*rpc.ClientSubscription, error) {
-	return client.Subscribe(client.getContext(), "cfx", channel, "logs", filter)
+	params, err := client.genRPCParams(filter)
+	if err != nil {
+		return nil, err
+	}
+	return client.Subscribe(client.getContext(), "cfx", channel, "logs", params[0])
 }
 
 // SubscribeNewHeadsWitReconn subscribes all new block headers participating in the consensus.
@@ -1345,7 +1348,12 @@ func (client *Client) SubscribeEpochsWithReconn(channel chan types.WebsocketEpoc
 
 // SubscribeLogs subscribes all logs matching a certain filter, in order.
 // It will auto re-subscribe if lost connect.
+//
+// The filter with addresses of another network is sent as it is, and the error of node is reported by the subscription.
 func (client *Client) SubscribeLogsWithReconn(channel chan types.SubscriptionLog, filter types.LogFilter) *rpc.ReconnClientSubscription {
+	if params, err := client.genRPCParams(filter); err == nil {
+		return client.SubscribeWithReconn(client.getContext(), "cfx", channel, "logs", params[0])
+	}
 	return client.SubscribeWithReconn(client.getContext(), "cfx", channel, "logs", filter)
 }
 
@@ -1446,36 +1454,13 @@ func (client *Client) genRPCParams(args ...interface{}) ([]interface{}, error) {
 			return nil, errors.Wrap(err, "failed to get networkID")
 		}
 
-		switch v := arg.(type) {
-		case cfxaddress.Address:
-			err = v.CompleteByNetworkID(networkID)
-			arg = v
-		case *cfxaddress.Address:
-			arg, err = addressutil.CompletedCopy(v, networkID)
-		case types.CallRequest:
-			arg, err = completeCallRequest(v, networkID)
-		case *types.CallRequest:
-			arg, err = completeCallRequest(*v, networkID)
-		}
+		arg, err = addressutil.CompleteParam(arg, networkID)
 		if err != nil {
 			return nil, err
 		}
 		params = append(params, arg)
 	}
 	return params, nil
-}
-
-func completeCallRequest(request types.CallRequest, networkID uint32) (types.CallRequest, error) {
-	from, err := addressutil.CompletedCopy(request.From, networkID)
-	if err != nil {
-		return request, errors.Wrap(err, "invalid from address")
-	}
-	to, err := addressutil.CompletedCopy(request.To, networkID)
-	if err != nil {
-		return request, errors.Wrap(err, "invalid to address")
-	}
-	request.From, request.To = from, to
-	return request, nil
 }
 
 func get1stEpochIfy(epoch []*types.Epoch) *types.Epoch {

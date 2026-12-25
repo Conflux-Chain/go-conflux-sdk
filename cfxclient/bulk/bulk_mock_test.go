@@ -187,7 +187,7 @@ func TestBulkSenderUsesNetworkOfClient(t *testing.T) {
 	original := withoutNetwork
 	valid, invalid := &types.UnsignedTransaction{To: &withoutNetwork}, &types.UnsignedTransaction{To: &mainnetContract}
 	_, err = bulk.NewBulkSender(*client).AppendTransaction(valid).AppendTransaction(invalid).PopulateTransactions(types.NONCE_TYPE_NONCE)
-	assert.ErrorContains(t, err, "to address of the 1th")
+	assert.ErrorContains(t, err, "1th transaction: invalid to address")
 	assert.Nil(t, valid.From)
 	assert.Equal(t, original, withoutNetwork)
 
@@ -218,9 +218,10 @@ func TestBulkSenderChecksNetworkBeforeSigning(t *testing.T) {
 		err    string
 	}{
 		{func(tx *types.UnsignedTransaction) {}, ""},
-		{func(tx *types.UnsignedTransaction) { tx.To = &mainnetContract }, "to address of the 1th"},
-		{func(tx *types.UnsignedTransaction) { tx.From = &mainnetAccount }, "from address of the 1th"},
-		{func(tx *types.UnsignedTransaction) { tx.ChainID = types.NewUint(1029) }, "chain ID of the 1th"},
+		{func(tx *types.UnsignedTransaction) { tx.To = &mainnetContract }, "1th transaction: invalid to address"},
+		{func(tx *types.UnsignedTransaction) { tx.From = &mainnetAccount }, "1th transaction: invalid from address"},
+		{func(tx *types.UnsignedTransaction) { tx.ChainID = types.NewUint(1029) }, "1th transaction: chain ID mismatch"},
+		{func(tx *types.UnsignedTransaction) { tx.AccessList = types.AccessList{{Address: mainnetContract}} }, "1th transaction: invalid address in access list"},
 	}
 	for _, tc := range testCases {
 		for _, isAppend := range []bool{false, true} {

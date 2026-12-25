@@ -48,13 +48,13 @@ func (b *BulkSender) PopulateTransactions(nonceSource types.NonceType) ([]*types
 	}
 
 	// complete the network before requesting nonces, the node may reject the address without network
-	froms, tos, err := b.checkNetworkAndChain(defaultAccount, networkId, uint32(*chainID))
+	txs, err := b.completeTransactions(defaultAccount, networkId, uint32(*chainID))
 	if err != nil {
 		return nil, err
 	}
 	// set them after all checks, so that no transaction is bound to the network of client if any is rejected
 	for i, utx := range b.unsignedTxs {
-		utx.From, utx.To = froms[i], tos[i]
+		*utx = txs[i]
 	}
 
 	estimateErrs, err := b.populateGasAndStorage()
@@ -71,10 +71,6 @@ func (b *BulkSender) PopulateTransactions(nonceSource types.NonceType) ([]*types
 	for i, utx := range b.unsignedTxs {
 		if estimateErrs != nil && (*estimateErrs)[i] != nil {
 			continue
-		}
-
-		if utx.ChainID == nil {
-			utx.ChainID = chainID
 		}
 
 		if utx.GasPrice == nil {
@@ -111,27 +107,22 @@ func (b *BulkSender) PopulateTransactions(nonceSource types.NonceType) ([]*types
 	return b.unsignedTxs, nil
 }
 
-// checkNetworkAndChain returns error if any transaction in queue belongs to another network or chain, otherwise returns
-// the copies of from and to addresses of which the network is completed. The defaultAccount is used for the transactions
-// without from address. It doesn't change the transactions.
-func (b *BulkSender) checkNetworkAndChain(defaultAccount *types.Address, networkID, chainID uint32) (froms, tos []*types.Address, err error) {
-	froms, tos = make([]*types.Address, len(b.unsignedTxs)), make([]*types.Address, len(b.unsignedTxs))
+// completeTransactions returns the copies of transactions in queue of which the addresses and chain ID are completed, and
+// returns error if any of them belongs to another network or chain. The defaultAccount is used for the ones without from
+// address. It doesn't change the transactions.
+func (b *BulkSender) completeTransactions(defaultAccount *types.Address, networkID, chainID uint32) ([]types.UnsignedTransaction, error) {
+	txs := make([]types.UnsignedTransaction, len(b.unsignedTxs))
 	for i, utx := range b.unsignedTxs {
-		from := utx.From
-		if from == nil {
-			from = defaultAccount
+		tx := *utx
+		if tx.From == nil {
+			tx.From = defaultAccount
 		}
-		if froms[i], err = addressutil.CompletedCopy(from, networkID); err != nil {
-			return nil, nil, errors.Wrapf(err, "invalid from address of the %vth transaction", i)
-		}
-		if tos[i], err = addressutil.CompletedCopy(utx.To, networkID); err != nil {
-			return nil, nil, errors.Wrapf(err, "invalid to address of the %vth transaction", i)
-		}
-		if utx.ChainID != nil && uint64(*utx.ChainID) != uint64(chainID) {
-			return nil, nil, errors.Errorf("chain ID of the %vth transaction mismatch, expect %v, actual %v", i, chainID, uint64(*utx.ChainID))
+		var err error
+		if txs[i], err = addressutil.CompleteTransaction(tx, networkID, chainID); err != nil {
+			return nil, errors.Wrapf(err, "invalid network or chain of the %vth transaction", i)
 		}
 	}
-	return froms, tos, nil
+	return txs, nil
 }
 
 func (b *BulkSender) populateGasAndStorage() (*ErrBulkEstimate, error) {
@@ -402,7 +393,7 @@ func (b *BulkSender) SignAndSend() (txHashes []*types.Hash, txErrors []error, er
 	if err != nil {
 		return nil, nil, errors.Wrap(err, "failed to get chain ID")
 	}
-	froms, tos, err := b.checkNetworkAndChain(nil, networkID, chainID)
+	txs, err := b.completeTransactions(nil, networkID, chainID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -410,15 +401,9 @@ func (b *BulkSender) SignAndSend() (txHashes []*types.Hash, txErrors []error, er
 	rawTxs := make([][]byte, len(b.unsignedTxs))
 
 	for i, utx := range b.unsignedTxs {
-		// sign the checked addresses, so that the account manager of another network rejects the from address too
-		tx := *utx
-		tx.From, tx.To = froms[i], tos[i]
-		if tx.ChainID == nil {
-			tx.ChainID = types.NewUint(uint(chainID))
-		}
-
+		// sign the checked ones, so that the account manager of another network rejects the from address too
 		var err error
-		rawTxs[i], err = b.signableCaller.GetAccountManager().SignTransaction(tx)
+		rawTxs[i], err = b.signableCaller.GetAccountManager().SignTransaction(txs[i])
 		if err != nil {
 			return nil, nil, errors.Wrapf(err, "failed to encode the %vth transaction: %+v", i, utx)
 		}

@@ -1,6 +1,7 @@
 package sdk
 
 import (
+	"context"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -16,6 +17,7 @@ import (
 	"github.com/Conflux-Chain/go-conflux-sdk/types/cfxaddress"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/crypto"
+	providers "github.com/openweb3/go-rpc-provider/provider_wrapper"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -236,6 +238,150 @@ func TestRejectOtherNetwork(t *testing.T) {
 	_, err = client.SendTransaction(tx)
 	assert.ErrorContains(t, err, "from address")
 	assert.Equal(t, 1, sent)
+}
+
+// All requests with addresses are checked, and the addresses without network are completed.
+func TestRejectOtherNetworkInAllRequests(t *testing.T) {
+	node := mockrpc.New(t, 1, 1)
+	var received string
+	for _, method := range []string{"cfx_getLogs", "cfx_newFilter", "trace_filter", "cfx_call", "cfx_estimateGasAndCollateral", "txpool_nextNonce",
+		"txpool_transactionByAddressAndNonce", "txpool_pendingNonceRange", "txpool_accountPendingInfo", "txpool_accountPendingTransactions",
+		"txpool_accountTransactions"} {
+		node.Handle(method, func(params []json.RawMessage) (interface{}, error) {
+			data, err := json.Marshal(params)
+			received = string(data)
+			return nil, err
+		})
+	}
+	client := MustNewClient(node.URL)
+
+	hexAddress := "0x8000000000000000000000000000000000000001"
+	testnet, mainnet := cfxaddress.MustNewFromHex(hexAddress, 1), cfxaddress.MustNewFromHex(hexAddress, 1029)
+	requests := map[string]func(address types.Address) error{
+		"GetLogs": func(address types.Address) error {
+			addresses := []types.Address{testnet, address}
+			_, err := client.GetLogs(types.LogFilter{Address: addresses})
+			assert.Equal(t, address, addresses[1])
+			return err
+		},
+		"NewFilter": func(address types.Address) error {
+			_, err := client.Filter().NewFilter(types.LogFilter{Address: []types.Address{address}})
+			return err
+		},
+		"FilterTraces from": func(address types.Address) error {
+			_, err := client.Trace().FilterTraces(types.TraceFilter{FromAddress: []types.Address{address}})
+			return err
+		},
+		"FilterTraces to": func(address types.Address) error {
+			_, err := client.Trace().FilterTraces(types.TraceFilter{ToAddress: []types.Address{address}})
+			return err
+		},
+		"Call": func(address types.Address) error {
+			accessList := types.AccessList{{Address: address}}
+			_, err := client.Call(types.CallRequest{AccessList: accessList}, nil)
+			assert.Equal(t, address, accessList[0].Address)
+			return err
+		},
+		"EstimateGasAndCollateral": func(address types.Address) error {
+			_, err := client.EstimateGasAndCollateral(types.CallRequest{AccessList: types.AccessList{{Address: address}}})
+			return err
+		},
+		"NextNonce": func(address types.Address) error { _, err := client.TxPool().NextNonce(address); return err },
+		"TransactionByAddressAndNonce": func(address types.Address) error {
+			_, err := client.TxPool().TransactionByAddressAndNonce(address, types.NewBigInt(1))
+			return err
+		},
+		"PendingNonceRange":  func(address types.Address) error { _, err := client.TxPool().PendingNonceRange(address); return err },
+		"AccountPendingInfo": func(address types.Address) error { _, err := client.TxPool().AccountPendingInfo(address); return err },
+		"AccountPendingTransactions": func(address types.Address) error {
+			_, err := client.TxPool().AccountPendingTransactions(address, nil, nil)
+			return err
+		},
+		"TxpoolGetAccountTransactions": func(address types.Address) error {
+			_, err := client.Debug().TxpoolGetAccountTransactions(address)
+			return err
+		},
+	}
+	for name, request := range requests {
+		received = ""
+		request(cfxaddress.MustNewFromHex(hexAddress))
+		assert.Contains(t, received, testnet.String(), name)
+		assert.NotContains(t, received, "net0:", name)
+
+		received = ""
+		assert.ErrorContains(t, request(mainnet), "mismatch", name)
+		assert.Empty(t, received, name)
+	}
+
+	_, err := client.SubscribeLogs(make(chan types.SubscriptionLog), types.LogFilter{Address: []types.Address{mainnet}})
+	assert.ErrorContains(t, err, "mismatch")
+}
+
+// The access list is signed without network, so it must be checked before.
+func TestSendTransactionChecksAccessList(t *testing.T) {
+	node := mockrpc.New(t, 1, 1)
+	var sent hexutil.Bytes
+	node.Handle("cfx_sendRawTransaction", func(params []json.RawMessage) (interface{}, error) {
+		return "0x1111111111111111111111111111111111111111111111111111111111111111", json.Unmarshal(params[0], &sent)
+	})
+	node.Return("cfx_maxPriorityFeePerGas", "0x1")
+	node.Return("cfx_getBlockByEpochNumber", map[string]string{"baseFeePerGas": "0x1"})
+	client := MustNewClient(node.URL)
+	am := NewPrivatekeyAccountManager([]string{"0x0101010101010101010101010101010101010101010101010101010101010101"}, 1)
+	client.SetAccountManager(am)
+
+	for networkID, ok := range map[uint32]bool{0: true, 1: true, 1029: false} {
+		sent = nil
+		address := cfxaddress.MustNewFromHex("0x8000000000000000000000000000000000000001", networkID)
+		tx := newTxForSign(am.List()[0])
+		tx.Type, tx.AccessList = types.TRANSACTION_TYPE_2930.Ptr(), types.AccessList{{Address: address}}
+		_, err := client.SendTransaction(tx)
+		assert.Equal(t, address, tx.AccessList[0].Address)
+		if !ok {
+			assert.ErrorContains(t, err, "access list")
+			assert.Empty(t, sent)
+			continue
+		}
+		assert.NoError(t, err)
+		signed := types.SignedTransaction{}
+		assert.NoError(t, signed.Decode(sent, 1))
+		assert.Equal(t, address.GetHexAddress(), signed.UnsignedTransaction.AccessList[0].Address.GetHexAddress())
+	}
+}
+
+func TestNetworkAndChainIDAreCachedBySingleRequest(t *testing.T) {
+	node := mockrpc.New(t, 1029, 1029)
+	requests := 0
+	node.Handle("cfx_getStatus", func([]json.RawMessage) (interface{}, error) {
+		requests++
+		return map[string]string{"chainId": "0x2", "networkId": "0x3"}, nil
+	})
+
+	provider, err := providers.NewBaseProvider(context.Background(), node.URL)
+	assert.NoError(t, err)
+	newClient := func() *Client {
+		requests = 0
+		client, err := NewClientWithProvider(provider)
+		assert.NoError(t, err)
+		return client
+	}
+	check := func(client *Client, expectNetworkID, expectChainID uint32) {
+		networkID, err := client.GetNetworkID()
+		assert.NoError(t, err)
+		chainID, err := client.GetChainID()
+		assert.NoError(t, err)
+		assert.Equal(t, []uint32{expectNetworkID, expectChainID}, []uint32{networkID, chainID})
+		assert.Equal(t, 1, requests)
+	}
+
+	check(newClient(), 3, 2)
+	// the specified ones are kept
+	client := newClient()
+	client.SetChainId(9)
+	check(client, 3, 9)
+	client = newClient()
+	client.SetNetworkId(9)
+	check(client, 9, 2)
 }
 
 // The addresses of users must not be changed, otherwise a request rejected by the client of a wrong network

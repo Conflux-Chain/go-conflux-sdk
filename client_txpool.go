@@ -23,19 +23,19 @@ func (c *RpcTxpoolClient) Status() (val types.TxPoolStatus, err error) {
 
 // NextNonce returns next nonce of account, including pending transactions
 func (c *RpcTxpoolClient) NextNonce(address types.Address) (val *hexutil.Big, err error) {
-	err = c.core.CallRPC(&val, "txpool_nextNonce", address)
+	err = c.core.wrappedCallRPC(&val, "txpool_nextNonce", address)
 	return
 }
 
 // TransactionByAddressAndNonce returns transaction info in txpool by account address and nonce
 func (c *RpcTxpoolClient) TransactionByAddressAndNonce(address types.Address, nonce *hexutil.Big) (val *types.Transaction, err error) {
-	err = c.core.CallRPC(&val, "txpool_transactionByAddressAndNonce", address, nonce)
+	err = c.core.wrappedCallRPC(&val, "txpool_transactionByAddressAndNonce", address, nonce)
 	return
 }
 
 // PendingNonceRange returns pending nonce range in txpool of account
 func (c *RpcTxpoolClient) PendingNonceRange(address types.Address) (val types.TxPoolPendingNonceRange, err error) {
-	err = c.core.CallRPC(&val, "txpool_pendingNonceRange", address)
+	err = c.core.wrappedCallRPC(&val, "txpool_pendingNonceRange", address)
 	return
 }
 
@@ -47,12 +47,12 @@ func (c *RpcTxpoolClient) TxWithPoolInfo(hash types.Hash) (val types.TxWithPoolI
 
 /// Get transaction pending info by account address
 func (c *RpcTxpoolClient) AccountPendingInfo(address types.Address) (val *types.AccountPendingInfo, err error) {
-	err = c.core.CallRPC(&val, "txpool_accountPendingInfo", address)
+	err = c.core.wrappedCallRPC(&val, "txpool_accountPendingInfo", address)
 	return
 }
 
 /// Get transaction pending info by account address
 func (c *RpcTxpoolClient) AccountPendingTransactions(address types.Address, maybeStartNonce *hexutil.Big, maybeLimit *hexutil.Uint64) (val types.AccountPendingTransactions, err error) {
-	err = c.core.CallRPC(&val, "txpool_accountPendingTransactions", address, maybeStartNonce, maybeLimit)
+	err = c.core.wrappedCallRPC(&val, "txpool_accountPendingTransactions", address, maybeStartNonce, maybeLimit)
 	return
 }
