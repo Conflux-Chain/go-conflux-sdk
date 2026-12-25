@@ -397,7 +397,8 @@ func TestBulkSenderPopulatesFeesByType(t *testing.T) {
 		{newTx(legacy, 0, 0, 0), newTx(legacy, 5, 0, 0)},
 		{newTx(dynamic, 0, 0, 0), newTx(dynamic, 0, 23, 3)},
 		{newTx(dynamic, 0, 9, 0), newTx(dynamic, 0, 9, 3)},
-		{newTx(dynamic, 0, 0, 4), newTx(dynamic, 0, 23, 4)},
+		{newTx(dynamic, 0, 0, 4), newTx(dynamic, 0, 24, 4)},
+		{newTx(dynamic, 0, 0, 25), newTx(dynamic, 0, 45, 25)},
 		{newTx(dynamic, 0, 9, 4), newTx(dynamic, 0, 9, 4)},
 		{newTx(dynamic, 6, 0, 0), newTx(dynamic, 0, 6, 6)},
 		{newTx(nil, 0, 9, 4), newTx(dynamic, 0, 9, 4)},
@@ -428,17 +429,52 @@ func TestBulkSenderPopulatesFeesByType(t *testing.T) {
 	assert.Nil(t, full.GasPrice)
 
 	// nothing is sent or changed if the fees can't be populated
+	nullFeeNode, nullBlockNode := newNode(map[string]string{"baseFeePerGas": "0xa"}), newNode(nil)
+	nullFeeNode.Return("cfx_maxPriorityFeePerGas", nil)
 	for _, c := range []struct {
-		node   *mockrpc.Node
-		maxFee uint64
-		err    string
-	}{{node, 2, "maxFeePerGas"}, {newNode(map[string]string{}), 0, "not supported"}} {
-		tx := newTx(dynamic, 0, c.maxFee, 0)
-		original := *tx
+		node *mockrpc.Node
+		tx   *types.UnsignedTransaction
+		err  string
+	}{
+		{node, newTx(dynamic, 0, 2, 0), "maxFeePerGas (0x2) < maxPriorityFeePerGas (0x3)"},
+		{newNode(map[string]string{}), newTx(dynamic, 0, 0, 0), "not supported"},
+		{nullBlockNode, newTx(dynamic, 0, 0, 0), "not supported"},
+		{nullFeeNode, newTx(dynamic, 0, 0, 0), "null"},
+	} {
+		original := *c.tx
 		requests = make(map[string]int)
-		_, _, err := newSender(c.node).AppendTransaction(tx).SignAndSend()
+		_, _, err := newSender(c.node).AppendTransaction(c.tx).SignAndSend()
 		assert.ErrorContains(t, err, c.err)
-		assert.Equal(t, original, *tx)
+		assert.Equal(t, original, *c.tx)
+		assert.Zero(t, requests["cfx_sendRawTransaction"])
+	}
+
+	// the conflicted fees are rejected when populating, and when signing if they are set after populated
+	for _, c := range []struct {
+		fees *types.UnsignedTransaction
+		err  string
+	}{
+		{newTx(dynamic, 0, 4, 9), "maxFeePerGas (0x4) < maxPriorityFeePerGas (0x9)"},
+		{newTx(nil, 5, 9, 0), "both gasPrice"},
+		{newTx(dynamic, 5, 9, 4), "both gasPrice"},
+		{newTx(dynamic, 5, 0, 4), "both gasPrice"},
+		{newTx(legacy, 0, 9, 4), "type"},
+	} {
+		requests = make(map[string]int)
+		original := *c.fees
+		_, err := newSender(node).AppendTransaction(newTx(nil, 0, 0, 0)).AppendTransaction(c.fees).PopulateTransactions(types.NONCE_TYPE_NONCE)
+		assert.ErrorContains(t, err, "1th transaction")
+		assert.ErrorContains(t, err, c.err)
+		assert.Equal(t, original, *c.fees)
+
+		tx := newTx(nil, 0, 0, 0)
+		sender := newSender(node).AppendTransaction(newTx(nil, 0, 0, 0)).AppendTransaction(tx)
+		_, err = sender.PopulateTransactions(types.NONCE_TYPE_NONCE)
+		assert.NoError(t, err)
+		tx.Type, tx.GasPrice, tx.MaxFeePerGas, tx.MaxPriorityFeePerGas = original.Type, original.GasPrice, original.MaxFeePerGas, original.MaxPriorityFeePerGas
+		_, _, err = sender.SignAndSend()
+		assert.ErrorContains(t, err, "1th transaction")
+		assert.ErrorContains(t, err, c.err)
 		assert.Zero(t, requests["cfx_sendRawTransaction"])
 	}
 }

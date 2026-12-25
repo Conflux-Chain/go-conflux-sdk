@@ -128,6 +128,24 @@ func hasDynamicFees(tx *types.UnsignedTransaction) bool {
 	return *tx.Type == types.TRANSACTION_TYPE_1559
 }
 
+// checkFees returns error if the fees conflict with each other or the type of transaction, the conflicted ones are lost
+// after signing. The missing fees are not checked.
+func checkFees(tx *types.UnsignedTransaction) error {
+	if tx.MaxFeePerGas == nil && tx.MaxPriorityFeePerGas == nil {
+		return nil
+	}
+	if tx.GasPrice != nil {
+		return errors.New("both gasPrice and (maxFeePerGas or maxPriorityFeePerGas) specified")
+	}
+	if tx.Type != nil && *tx.Type != types.TRANSACTION_TYPE_1559 {
+		return errors.Errorf("maxFeePerGas or maxPriorityFeePerGas specified for transaction of type %v", *tx.Type)
+	}
+	if tx.MaxFeePerGas != nil && tx.MaxPriorityFeePerGas != nil && tx.MaxFeePerGas.ToInt().Cmp(tx.MaxPriorityFeePerGas.ToInt()) < 0 {
+		return errors.Errorf("maxFeePerGas (%v) < maxPriorityFeePerGas (%v)", tx.MaxFeePerGas, tx.MaxPriorityFeePerGas)
+	}
+	return nil
+}
+
 // populateFees fills the missing fees by the type of transactions, as same as Client.SendTransaction for the ones of type 1559.
 func (b *BulkSender) populateFees(estimateErrs *ErrBulkEstimate, gasPrice *hexutil.Big) error {
 	var baseFee, priorityFee *big.Int
@@ -148,7 +166,7 @@ func (b *BulkSender) populateFees(estimateErrs *ErrBulkEstimate, gasPrice *hexut
 		if utx.MaxFeePerGas != nil && utx.MaxPriorityFeePerGas != nil {
 			continue
 		}
-		if utx.GasPrice != nil && utx.MaxFeePerGas == nil && utx.MaxPriorityFeePerGas == nil {
+		if utx.GasPrice != nil {
 			utx.MaxFeePerGas, utx.MaxPriorityFeePerGas, utx.GasPrice = utx.GasPrice, utx.GasPrice, nil
 			continue
 		}
@@ -164,11 +182,10 @@ func (b *BulkSender) populateFees(estimateErrs *ErrBulkEstimate, gasPrice *hexut
 		}
 		if utx.MaxFeePerGas == nil {
 			maxFee := new(big.Int).Mul(baseFee, big.NewInt(2))
-			utx.MaxFeePerGas = types.NewBigIntByRaw(maxFee.Add(maxFee, priorityFee))
+			utx.MaxFeePerGas = types.NewBigIntByRaw(maxFee.Add(maxFee, utx.MaxPriorityFeePerGas.ToInt()))
 		}
-		if utx.MaxFeePerGas.ToInt().Cmp(utx.MaxPriorityFeePerGas.ToInt()) < 0 {
-			return errors.Errorf("invalid fees of the %vth transaction: maxFeePerGas (%v) < maxPriorityFeePerGas (%v)",
-				i, utx.MaxFeePerGas, utx.MaxPriorityFeePerGas)
+		if err := checkFees(utx); err != nil {
+			return errors.Wrapf(err, "invalid fees of the %vth transaction", i)
 		}
 	}
 	return nil
@@ -187,11 +204,14 @@ func (b *BulkSender) getDynamicFees() (baseFee, priorityFee *big.Int, err error)
 	if err != nil {
 		return nil, nil, errors.Wrap(err, "failed to get max priority fee")
 	}
+	if fee == nil {
+		return nil, nil, errors.New("failed to get max priority fee, the response is null")
+	}
 	return block.BaseFeePerGas.ToInt(), fee.ToInt(), nil
 }
 
 // completeTransactions returns the copies of transactions in queue of which the addresses and chain ID are completed, and
-// returns error if any of them belongs to another network or chain. The defaultAccount is used for the ones without from
+// returns error if any of them belongs to another network or chain, or has conflicted fees. The defaultAccount is used for the ones without from
 // address. It doesn't change the transactions, and the one appended several times has a single copy.
 func (b *BulkSender) completeTransactions(defaultAccount *types.Address, networkID, chainID uint32) ([]*types.UnsignedTransaction, error) {
 	txs := make([]*types.UnsignedTransaction, len(b.unsignedTxs))
@@ -208,6 +228,9 @@ func (b *BulkSender) completeTransactions(defaultAccount *types.Address, network
 		tx, err := addressutil.CompleteTransaction(tx, networkID, chainID)
 		if err != nil {
 			return nil, errors.Wrapf(err, "invalid network or chain of the %vth transaction", i)
+		}
+		if err := checkFees(&tx); err != nil {
+			return nil, errors.Wrapf(err, "invalid fees of the %vth transaction", i)
 		}
 		txs[i], copies[utx] = &tx, &tx
 	}

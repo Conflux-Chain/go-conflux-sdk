@@ -415,6 +415,47 @@ func TestSendTransactionChecksAccessList(t *testing.T) {
 	}
 }
 
+func TestPopulateDynamicFees(t *testing.T) {
+	node := mockrpc.New(t, 1, 1)
+	node.Return("cfx_getBlockByEpochNumber", map[string]string{"baseFeePerGas": "0xa"})
+	node.Return("cfx_maxPriorityFeePerGas", "0x3")
+	client := MustNewClient(node.URL)
+	from := cfxaddress.MustNewFromHex("0x1000000000000000000000000000000000000001", 1)
+	apply := func(txType *types.TransactionType, maxFee, priorityFee *hexutil.Big) (types.UnsignedTransaction, error) {
+		tx := newTxForSign(from)
+		tx.Type, tx.GasPrice, tx.MaxFeePerGas, tx.MaxPriorityFeePerGas = txType, nil, maxFee, priorityFee
+		return tx, client.ApplyUnsignedTransactionDefault(&tx)
+	}
+	dynamic := types.TRANSACTION_TYPE_1559.Ptr()
+
+	for _, c := range []struct{ maxFee, priorityFee, expectMaxFee, expectPriorityFee *hexutil.Big }{
+		{nil, nil, types.NewBigInt(23), types.NewBigInt(3)},
+		{nil, types.NewBigInt(25), types.NewBigInt(45), types.NewBigInt(25)},
+		{types.NewBigInt(9), nil, types.NewBigInt(9), types.NewBigInt(3)},
+		{types.NewBigInt(9), types.NewBigInt(4), types.NewBigInt(9), types.NewBigInt(4)},
+	} {
+		for _, txType := range []*types.TransactionType{nil, dynamic} {
+			tx, err := apply(txType, c.maxFee, c.priorityFee)
+			assert.NoError(t, err)
+			assert.Equal(t, dynamic, tx.Type)
+			assert.Nil(t, tx.GasPrice)
+			assert.Equal(t, c.expectMaxFee, tx.MaxFeePerGas)
+			assert.Equal(t, c.expectPriorityFee, tx.MaxPriorityFeePerGas)
+		}
+	}
+
+	// return error instead of panic
+	node.Return("cfx_maxPriorityFeePerGas", nil)
+	_, err := apply(dynamic, nil, nil)
+	assert.ErrorContains(t, err, "null")
+	node.Return("cfx_getBlockByEpochNumber", map[string]string{})
+	_, err = apply(dynamic, nil, nil)
+	assert.ErrorContains(t, err, "not support 1559")
+	node.Return("cfx_getBlockByEpochNumber", nil)
+	_, err = apply(dynamic, nil, nil)
+	assert.ErrorContains(t, err, "null")
+}
+
 func TestNetworkAndChainIDAreCachedBySingleRequest(t *testing.T) {
 	node := mockrpc.New(t, 1029, 1029)
 	requests := 0

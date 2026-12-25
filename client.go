@@ -952,11 +952,16 @@ func (client *Client) populateTxtypeAndGasPrice(tx *types.UnsignedTransaction) e
 			return nil
 		}
 
+		if (tx.MaxPriorityFeePerGas == nil || tx.MaxFeePerGas == nil) && !gasFeeData.isSupport1559() {
+			return errors.New("not support 1559 but the type of transaction is 1559")
+		}
 		if tx.MaxPriorityFeePerGas == nil {
-			tx.MaxPriorityFeePerGas = (*hexutil.Big)(gasFeeData.maxPriorityFeePerGas)
+			tx.MaxPriorityFeePerGas = gasFeeData.maxPriorityFeePerGas
 		}
 		if tx.MaxFeePerGas == nil {
-			tx.MaxFeePerGas = (*hexutil.Big)(gasFeeData.maxFeePerGas)
+			// use the priority fee of tx, which may be specified by user and larger than the one of node
+			maxFeePerGas := new(big.Int).Mul(gasFeeData.baseFeePerGas.ToInt(), big.NewInt(2))
+			tx.MaxFeePerGas = types.NewBigIntByRaw(maxFeePerGas.Add(maxFeePerGas, tx.MaxPriorityFeePerGas.ToInt()))
 		}
 		if tx.MaxFeePerGas.ToInt().Cmp(tx.MaxPriorityFeePerGas.ToInt()) < 0 {
 			return fmt.Errorf("maxFeePerGas (%v) < maxPriorityFeePerGas (%v)", tx.MaxFeePerGas, tx.MaxPriorityFeePerGas)
@@ -974,12 +979,12 @@ func (client *Client) populateTxtypeAndGasPrice(tx *types.UnsignedTransaction) e
 
 type gasFeeData struct {
 	gasPrice             *hexutil.Big
-	maxFeePerGas         *hexutil.Big
+	baseFeePerGas        *hexutil.Big
 	maxPriorityFeePerGas *hexutil.Big
 }
 
 func (g gasFeeData) isSupport1559() bool {
-	return g.maxPriorityFeePerGas != nil && g.maxFeePerGas != nil
+	return g.maxPriorityFeePerGas != nil && g.baseFeePerGas != nil
 }
 
 func (client *Client) getFeeData() (*gasFeeData, error) {
@@ -995,9 +1000,11 @@ func (client *Client) getFeeData() (*gasFeeData, error) {
 	if err != nil {
 		return nil, err
 	}
-	basefee := block.BaseFeePerGas
+	if block == nil {
+		return nil, errors.New("failed to get the latest state block, the response is null")
+	}
 
-	if basefee == nil {
+	if block.BaseFeePerGas == nil {
 		return data, nil
 	}
 
@@ -1005,11 +1012,11 @@ func (client *Client) getFeeData() (*gasFeeData, error) {
 	if err != nil {
 		return nil, err
 	}
+	if priorityFeePerGas == nil {
+		return nil, errors.New("failed to get max priority fee, the response is null")
+	}
 
-	data.maxPriorityFeePerGas = priorityFeePerGas
-	maxFeePerGas := new(big.Int).Mul(basefee.ToInt(), big.NewInt(2))
-	maxFeePerGas = new(big.Int).Add(maxFeePerGas, data.maxPriorityFeePerGas.ToInt())
-	data.maxFeePerGas = types.NewBigIntByRaw(maxFeePerGas)
+	data.baseFeePerGas, data.maxPriorityFeePerGas = block.BaseFeePerGas, priorityFeePerGas
 	return data, nil
 }
 
