@@ -428,18 +428,20 @@ func TestBulkSenderGeneratesNoncesAgain(t *testing.T) {
 		first, second string  // the next nonces of node
 		explicit      *uint64 // the nonce set to the failed transaction by user
 		full          bool    // all fields of the failed transaction are set by user
+		reset         bool    // the generated nonces are set to nil by user
 		expect        []uint64
 		err           string
 	}{
 		"same":                       {first: "0x7", second: "0x7", expect: []uint64{7, 8, 9}},
 		"decreased":                  {first: "0x9", second: "0x7", expect: []uint64{7, 8, 9}},
-		"first is sent by user":      {first: "0x7", second: "0x8", expect: []uint64{7, 8, 9}},
-		"all are sent by user":       {first: "0x7", second: "0x9", expect: []uint64{7, 9, 8}},
+		"first is used":              {first: "0x7", second: "0x8", err: "nonce 7 generated for the 0th transaction is already used"},
+		"all are used":               {first: "0x7", second: "0x9", err: "nonce 7 generated for the 0th transaction is already used"},
+		"first is reset":             {first: "0x7", second: "0x8", reset: true, expect: []uint64{8, 9, 10}},
 		"conflict":                   {first: "0x7", second: "0x7", explicit: newUint64(8), expect: []uint64{7, 8, 9}},
 		"conflict with the first":    {first: "0x7", second: "0x7", explicit: newUint64(7), expect: []uint64{8, 7, 9}},
 		"conflict with all fields":   {first: "0x7", second: "0x7", explicit: newUint64(8), full: true, expect: []uint64{7, 8, 9}},
 		"no conflict":                {first: "0x7", second: "0x5", explicit: newUint64(20), full: true, expect: []uint64{7, 20, 8}},
-		"conflict with the sent one": {first: "0x7", second: "0x9", explicit: newUint64(8), full: true, err: "may be already sent"},
+		"conflict with the used one": {first: "0x7", second: "0x9", explicit: newUint64(8), full: true, err: "already used"},
 	} {
 		node := mockrpc.New(t, 1, 1)
 		var nonces []uint64
@@ -479,6 +481,9 @@ func TestBulkSenderGeneratesNoncesAgain(t *testing.T) {
 		failed.Gas = types.NewBigInt(21000)
 		if c.explicit != nil {
 			failed.Nonce = types.NewBigInt(*c.explicit)
+		}
+		if c.reset {
+			txs[0].Nonce, txs[2].Nonce = nil, nil
 		}
 		if c.full {
 			failed.From, failed.ChainID, failed.GasPrice = &account.List()[0], types.NewUint(1), types.NewBigInt(1)
@@ -528,16 +533,21 @@ func TestBulkSenderGeneratesNoncesAgainWhenChanged(t *testing.T) {
 	client.SetAccountManager(am)
 
 	cases := map[string]struct {
+		first   *hexutil.Big // not nil if the nonce of the first transaction is specified as 10 by user
 		change  func(txs []*types.UnsignedTransaction)
 		expectA []uint64
 		expectB []uint64
 	}{
-		"sender":             {func(txs []*types.UnsignedTransaction) { txs[1].From = &b }, []uint64{10, 11}, []uint64{2, 3}},
-		"all senders":        {func(txs []*types.UnsignedTransaction) { txs[0].From, txs[1].From, txs[2].From = &b, &b, &b }, nil, []uint64{2, 3, 4, 5}},
-		"sender and nonce":   {func(txs []*types.UnsignedTransaction) { txs[1].From, txs[1].Nonce = &b, types.NewBigInt(9) }, []uint64{10, 11}, []uint64{9, 2}},
-		"nonce of the first": {func(txs []*types.UnsignedTransaction) { txs[0].Nonce = types.NewBigInt(13) }, []uint64{13, 10, 11}, []uint64{2}},
-		"nonce in place":     {func(txs []*types.UnsignedTransaction) { txs[1].Nonce.ToInt().SetUint64(13) }, []uint64{10, 13, 11}, []uint64{2}},
-		"nonce of the same":  {func(txs []*types.UnsignedTransaction) { txs[1].Nonce = types.NewBigInt(11) }, []uint64{10, 11, 12}, []uint64{2}},
+		"sender":                      {nil, func(txs []*types.UnsignedTransaction) { txs[1].From = &b }, []uint64{10, 11}, []uint64{2, 3}},
+		"all senders":                 {nil, func(txs []*types.UnsignedTransaction) { txs[0].From, txs[1].From, txs[2].From = &b, &b, &b }, nil, []uint64{2, 3, 4, 5}},
+		"sender and nonce":            {nil, func(txs []*types.UnsignedTransaction) { txs[1].From, txs[1].Nonce = &b, types.NewBigInt(9) }, []uint64{10, 11}, []uint64{9, 2}},
+		"nonce of the first":          {nil, func(txs []*types.UnsignedTransaction) { txs[0].Nonce = types.NewBigInt(13) }, []uint64{13, 10, 11}, []uint64{2}},
+		"nonce in place":              {nil, func(txs []*types.UnsignedTransaction) { txs[1].Nonce.ToInt().SetUint64(13) }, []uint64{10, 13, 11}, []uint64{2}},
+		"nonce of the same":           {nil, func(txs []*types.UnsignedTransaction) { txs[1].Nonce = types.NewBigInt(11) }, []uint64{10, 11, 12}, []uint64{2}},
+		"specified nonce":             {types.NewBigInt(10), func(txs []*types.UnsignedTransaction) { txs[0].Nonce = types.NewBigInt(13) }, []uint64{13, 10, 11}, []uint64{2}},
+		"specified nonce in place":    {types.NewBigInt(10), func(txs []*types.UnsignedTransaction) { txs[0].Nonce.ToInt().SetUint64(13) }, []uint64{13, 10, 11}, []uint64{2}},
+		"sender of specified nonce":   {types.NewBigInt(10), func(txs []*types.UnsignedTransaction) { txs[0].From = &b }, []uint64{10, 11}, []uint64{10, 2}},
+		"specified nonce to generate": {types.NewBigInt(10), func(txs []*types.UnsignedTransaction) { txs[0].Nonce = nil }, []uint64{10, 11, 12}, []uint64{2}},
 	}
 	check := func(name string, populateAgain bool) {
 		c := cases[name]
@@ -550,6 +560,9 @@ func TestBulkSenderGeneratesNoncesAgainWhenChanged(t *testing.T) {
 			tx.From, tx.Gas, tx.StorageLimit = &from, types.NewBigInt(21000), types.NewUint64(0)
 			txs = append(txs, tx)
 			sender.AppendTransaction(tx)
+		}
+		if c.first != nil {
+			txs[0].Nonce = types.NewBigInt(10)
 		}
 		_, err := sender.PopulateTransactions(types.NONCE_TYPE_NONCE)
 		assert.NoError(t, err)
