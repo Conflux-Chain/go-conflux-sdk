@@ -357,6 +357,92 @@ func TestBulkSenderKeepsTransactionsFailedToEstimate(t *testing.T) {
 	}
 }
 
+func TestBulkSenderPopulatesFeesByType(t *testing.T) {
+	requests := make(map[string]int)
+	newNode := func(block map[string]string) *mockrpc.Node {
+		node := mockrpc.New(t, 1, 1)
+		for method, result := range map[string]interface{}{"cfx_getNextNonce": "0x7", "txpool_nextNonce": "0x7", "cfx_gasPrice": "0x5",
+			"cfx_maxPriorityFeePerGas": "0x3", "cfx_getBlockByEpochNumber": block,
+			"cfx_sendRawTransaction": "0x1111111111111111111111111111111111111111111111111111111111111111"} {
+			method, result := method, result
+			node.Handle(method, func([]json.RawMessage) (interface{}, error) {
+				requests[method]++
+				return result, nil
+			})
+		}
+		return node
+	}
+	newSender := func(node *mockrpc.Node) *bulk.BulkSender {
+		client := sdk.MustNewClient(node.URL)
+		client.SetAccountManager(sdk.NewPrivatekeyAccountManager([]string{"0x0101010101010101010101010101010101010101010101010101010101010101"}, 1))
+		return bulk.NewBulkSender(*client)
+	}
+	fee := func(value uint64) *hexutil.Big {
+		if value == 0 {
+			return nil
+		}
+		return types.NewBigInt(value)
+	}
+	newTx := func(txType *types.TransactionType, gasPrice, maxFee, priorityFee uint64) *types.UnsignedTransaction {
+		tx := &types.UnsignedTransaction{To: &contractAddress}
+		tx.Gas, tx.StorageLimit, tx.Type = types.NewBigInt(21000), types.NewUint64(0), txType
+		tx.GasPrice, tx.MaxFeePerGas, tx.MaxPriorityFeePerGas = fee(gasPrice), fee(maxFee), fee(priorityFee)
+		return tx
+	}
+	legacy, dynamic := types.TRANSACTION_TYPE_LEGACY.Ptr(), types.TRANSACTION_TYPE_1559.Ptr()
+	node := newNode(map[string]string{"baseFeePerGas": "0xa"})
+
+	for _, c := range []struct{ tx, expect *types.UnsignedTransaction }{
+		{newTx(nil, 0, 0, 0), newTx(nil, 5, 0, 0)},
+		{newTx(legacy, 0, 0, 0), newTx(legacy, 5, 0, 0)},
+		{newTx(dynamic, 0, 0, 0), newTx(dynamic, 0, 23, 3)},
+		{newTx(dynamic, 0, 9, 0), newTx(dynamic, 0, 9, 3)},
+		{newTx(dynamic, 0, 0, 4), newTx(dynamic, 0, 23, 4)},
+		{newTx(dynamic, 0, 9, 4), newTx(dynamic, 0, 9, 4)},
+		{newTx(dynamic, 6, 0, 0), newTx(dynamic, 0, 6, 6)},
+		{newTx(nil, 0, 9, 4), newTx(dynamic, 0, 9, 4)},
+	} {
+		sender := newSender(node).AppendTransaction(c.tx)
+		_, err := sender.PopulateTransactions(types.NONCE_TYPE_NONCE)
+		assert.NoError(t, err)
+		assert.True(t, sender.IsPopulated())
+		assert.Equal(t, c.expect.Type, c.tx.Type)
+		assert.Equal(t, []*hexutil.Big{c.expect.GasPrice, c.expect.MaxFeePerGas, c.expect.MaxPriorityFeePerGas},
+			[]*hexutil.Big{c.tx.GasPrice, c.tx.MaxFeePerGas, c.tx.MaxPriorityFeePerGas})
+	}
+
+	// the batch is not populated again by appending a transaction with all fields
+	sender := newSender(node).AppendTransaction(newTx(nil, 0, 0, 0))
+	_, err := sender.PopulateTransactions(types.NONCE_TYPE_NONCE)
+	assert.NoError(t, err)
+	account := sdk.NewPrivatekeyAccountManager([]string{"0x0101010101010101010101010101010101010101010101010101010101010101"}, 1).List()[0]
+	full := newTx(dynamic, 0, 9, 4)
+	full.From, full.Nonce, full.ChainID, full.Value, full.EpochHeight = &account, types.NewBigInt(8), types.NewUint(1), types.NewBigInt(0), types.NewUint64(1)
+	sender.AppendTransaction(full)
+	assert.True(t, sender.IsPopulated())
+	requests = make(map[string]int)
+	_, txErrs, err := sender.SignAndSend()
+	assert.NoError(t, err)
+	assert.Equal(t, []error{nil, nil}, txErrs)
+	assert.Equal(t, map[string]int{"cfx_sendRawTransaction": 2}, requests)
+	assert.Nil(t, full.GasPrice)
+
+	// nothing is sent or changed if the fees can't be populated
+	for _, c := range []struct {
+		node   *mockrpc.Node
+		maxFee uint64
+		err    string
+	}{{node, 2, "maxFeePerGas"}, {newNode(map[string]string{}), 0, "not supported"}} {
+		tx := newTx(dynamic, 0, c.maxFee, 0)
+		original := *tx
+		requests = make(map[string]int)
+		_, _, err := newSender(c.node).AppendTransaction(tx).SignAndSend()
+		assert.ErrorContains(t, err, c.err)
+		assert.Equal(t, original, *tx)
+		assert.Zero(t, requests["cfx_sendRawTransaction"])
+	}
+}
+
 func TestBulkSenderSignsCompletedTransactions(t *testing.T) {
 	node := mockrpc.New(t, 1, 1)
 	node.Return("cfx_getNextNonce", "0x7")

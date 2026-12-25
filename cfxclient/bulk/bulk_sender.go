@@ -84,6 +84,10 @@ func (b *BulkSender) populateCompleted(nonceSource types.NonceType, gasPrice *he
 		return nil, err
 	}
 
+	if err := b.populateFees(estimateErrs, gasPrice); err != nil {
+		return nil, err
+	}
+
 	// set nonce
 	userUsedNoncesMap := b.gatherUsedNonces()
 	userNextNonceCache, err := b.gatherInitNextNonces(nonceSource)
@@ -93,10 +97,6 @@ func (b *BulkSender) populateCompleted(nonceSource types.NonceType, gasPrice *he
 	for i, utx := range b.unsignedTxs {
 		if estimateErrs != nil && (*estimateErrs)[i] != nil {
 			continue
-		}
-
-		if utx.GasPrice == nil {
-			utx.GasPrice = gasPrice
 		}
 
 		if utx.EpochHeight == nil {
@@ -118,6 +118,76 @@ func (b *BulkSender) populateCompleted(nonceSource types.NonceType, gasPrice *he
 		}
 	}
 	return estimateErrs, nil
+}
+
+// hasDynamicFees returns true if the fees of transaction are maxFeePerGas and maxPriorityFeePerGas instead of gasPrice.
+func hasDynamicFees(tx *types.UnsignedTransaction) bool {
+	if tx.Type == nil {
+		return tx.GasPrice == nil && (tx.MaxFeePerGas != nil || tx.MaxPriorityFeePerGas != nil)
+	}
+	return *tx.Type == types.TRANSACTION_TYPE_1559
+}
+
+// populateFees fills the missing fees by the type of transactions, as same as Client.SendTransaction for the ones of type 1559.
+func (b *BulkSender) populateFees(estimateErrs *ErrBulkEstimate, gasPrice *hexutil.Big) error {
+	var baseFee, priorityFee *big.Int
+	for i, utx := range b.unsignedTxs {
+		if estimateErrs != nil && (*estimateErrs)[i] != nil {
+			continue
+		}
+
+		if !hasDynamicFees(utx) {
+			if utx.GasPrice == nil {
+				utx.GasPrice = gasPrice
+			}
+			continue
+		}
+
+		// the transaction is signed as legacy one if type is nil
+		utx.Type = types.TRANSACTION_TYPE_1559.Ptr()
+		if utx.MaxFeePerGas != nil && utx.MaxPriorityFeePerGas != nil {
+			continue
+		}
+		if utx.GasPrice != nil && utx.MaxFeePerGas == nil && utx.MaxPriorityFeePerGas == nil {
+			utx.MaxFeePerGas, utx.MaxPriorityFeePerGas, utx.GasPrice = utx.GasPrice, utx.GasPrice, nil
+			continue
+		}
+
+		if baseFee == nil {
+			var err error
+			if baseFee, priorityFee, err = b.getDynamicFees(); err != nil {
+				return err
+			}
+		}
+		if utx.MaxPriorityFeePerGas == nil {
+			utx.MaxPriorityFeePerGas = types.NewBigIntByRaw(priorityFee)
+		}
+		if utx.MaxFeePerGas == nil {
+			maxFee := new(big.Int).Mul(baseFee, big.NewInt(2))
+			utx.MaxFeePerGas = types.NewBigIntByRaw(maxFee.Add(maxFee, priorityFee))
+		}
+		if utx.MaxFeePerGas.ToInt().Cmp(utx.MaxPriorityFeePerGas.ToInt()) < 0 {
+			return errors.Errorf("invalid fees of the %vth transaction: maxFeePerGas (%v) < maxPriorityFeePerGas (%v)",
+				i, utx.MaxFeePerGas, utx.MaxPriorityFeePerGas)
+		}
+	}
+	return nil
+}
+
+func (b *BulkSender) getDynamicFees() (baseFee, priorityFee *big.Int, err error) {
+	block, err := b.signableCaller.GetBlockByEpoch(types.EpochLatestState)
+	if err != nil {
+		return nil, nil, errors.Wrap(err, "failed to get base fee")
+	}
+	if block == nil || block.BaseFeePerGas == nil {
+		return nil, nil, errors.New("failed to populate maxFeePerGas and maxPriorityFeePerGas, 1559 is not supported by the chain")
+	}
+
+	fee, err := b.signableCaller.GetMaxPriorityFeePerGas()
+	if err != nil {
+		return nil, nil, errors.Wrap(err, "failed to get max priority fee")
+	}
+	return block.BaseFeePerGas.ToInt(), fee.ToInt(), nil
 }
 
 // completeTransactions returns the copies of transactions in queue of which the addresses and chain ID are completed, and
@@ -394,8 +464,15 @@ func (b *BulkSender) IsPopulated() bool {
 		return false
 	}
 	for _, utx := range b.unsignedTxs {
-		if utx.From == nil || utx.ChainID == nil || utx.Nonce == nil || utx.GasPrice == nil || utx.Gas == nil ||
-			utx.StorageLimit == nil || utx.EpochHeight == nil || utx.Value == nil {
+		if utx.From == nil || utx.ChainID == nil || utx.Nonce == nil || utx.Gas == nil || utx.StorageLimit == nil ||
+			utx.EpochHeight == nil || utx.Value == nil {
+			return false
+		}
+		if hasDynamicFees(utx) {
+			if utx.Type == nil || utx.MaxFeePerGas == nil || utx.MaxPriorityFeePerGas == nil {
+				return false
+			}
+		} else if utx.GasPrice == nil {
 			return false
 		}
 	}
