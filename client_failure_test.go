@@ -462,6 +462,22 @@ func TestPopulateDynamicFees(t *testing.T) {
 		}
 	}
 
+	tx := newTxForSign(from)
+	tx.Gas, tx.Type = nil, dynamic
+	assert.NoError(t, client.ApplyUnsignedTransactionDefault(&tx))
+	assert.Nil(t, estimated.GasPrice)
+	assert.Equal(t, types.NewUint64(2), estimated.TransactionType)
+	assert.Equal(t, []*hexutil.Big{types.NewBigInt(1), types.NewBigInt(1)}, []*hexutil.Big{estimated.MaxFeePerGas, estimated.MaxPriorityFeePerGas})
+
+	// the request may be reused for another transaction
+	legacy := newTxForSign(from)
+	var reused, expect types.CallRequest
+	reused.FillByUnsignedTx(&tx)
+	assert.Equal(t, types.NewUint64(2), reused.TransactionType)
+	reused.FillByUnsignedTx(&legacy)
+	expect.FillByUnsignedTx(&legacy)
+	assert.Equal(t, expect, reused)
+
 	// return error instead of panic
 	node.Return("cfx_maxPriorityFeePerGas", nil)
 	_, err := apply(dynamic, nil, nil)

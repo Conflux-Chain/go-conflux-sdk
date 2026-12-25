@@ -875,8 +875,9 @@ func (client *Client) applyUnsignedTransactionDefault(tx *types.UnsignedTransact
 			tx.EpochHeight = types.NewUint64(epoch.ToInt().Uint64())
 		}
 
-		// The node rejects to estimate with maxPriorityFeePerGas only, so complete the fees specified by user before estimating.
-		hasDynamicFees := tx.MaxFeePerGas != nil || tx.MaxPriorityFeePerGas != nil
+		// The node rejects to estimate with maxPriorityFeePerGas only, so complete the dynamic fees before estimating.
+		hasDynamicFees := tx.MaxFeePerGas != nil || tx.MaxPriorityFeePerGas != nil ||
+			(tx.Type != nil && *tx.Type == types.TRANSACTION_TYPE_1559)
 		if hasDynamicFees {
 			if err := client.populateTxtypeAndGasPrice(tx); err != nil {
 				return err

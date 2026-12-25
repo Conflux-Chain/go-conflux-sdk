@@ -422,6 +422,82 @@ func TestBulkSenderKeepsOrderWhenPopulatedAgain(t *testing.T) {
 	checkNonces(7, 8, 10, 9, 20, 11)
 }
 
+func TestBulkSenderGeneratesNoncesAgain(t *testing.T) {
+	account := sdk.NewPrivatekeyAccountManager([]string{"0x0101010101010101010101010101010101010101010101010101010101010101"}, 1)
+	for name, c := range map[string]struct {
+		first, second string  // the next nonces of node
+		explicit      *uint64 // the nonce set to the failed transaction by user
+		full          bool    // all fields of the failed transaction are set by user
+		expect        []uint64
+		err           string
+	}{
+		"same":                       {first: "0x7", second: "0x7", expect: []uint64{7, 8, 9}},
+		"decreased":                  {first: "0x9", second: "0x7", expect: []uint64{7, 8, 9}},
+		"first is sent by user":      {first: "0x7", second: "0x8", expect: []uint64{7, 8, 9}},
+		"all are sent by user":       {first: "0x7", second: "0x9", expect: []uint64{7, 9, 8}},
+		"conflict":                   {first: "0x7", second: "0x7", explicit: newUint64(8), expect: []uint64{7, 8, 9}},
+		"conflict with the first":    {first: "0x7", second: "0x7", explicit: newUint64(7), expect: []uint64{8, 7, 9}},
+		"conflict with all fields":   {first: "0x7", second: "0x7", explicit: newUint64(8), full: true, expect: []uint64{7, 8, 9}},
+		"no conflict":                {first: "0x7", second: "0x5", explicit: newUint64(20), full: true, expect: []uint64{7, 20, 8}},
+		"conflict with the sent one": {first: "0x7", second: "0x9", explicit: newUint64(8), full: true, err: "may be already sent"},
+	} {
+		node := mockrpc.New(t, 1, 1)
+		var nonces []uint64
+		node.Handle("cfx_sendRawTransaction", func(params []json.RawMessage) (interface{}, error) {
+			var raw hexutil.Bytes
+			if err := json.Unmarshal(params[0], &raw); err != nil {
+				return nil, err
+			}
+			tx := types.SignedTransaction{}
+			err := tx.Decode(raw, 1)
+			nonces = append(nonces, tx.UnsignedTransaction.Nonce.ToInt().Uint64())
+			return "0x1111111111111111111111111111111111111111111111111111111111111111", err
+		})
+		node.Handle("cfx_estimateGasAndCollateral", func([]json.RawMessage) (interface{}, error) { return nil, errors.New("reverted") })
+		setNextNonce := func(nonce string) {
+			node.Return("cfx_getNextNonce", nonce)
+			node.Return("txpool_nextNonce", nonce)
+		}
+		client := sdk.MustNewClient(node.URL)
+		client.SetAccountManager(account)
+
+		sender := bulk.NewBulkSender(*client)
+		txs := make([]*types.UnsignedTransaction, 3)
+		for i := range txs {
+			txs[i] = &types.UnsignedTransaction{To: &contractAddress}
+			txs[i].Gas, txs[i].StorageLimit = types.NewBigInt(21000), types.NewUint64(0)
+			sender.AppendTransaction(txs[i])
+		}
+		failed := txs[1]
+		failed.Gas = nil
+
+		setNextNonce(c.first)
+		_, err := sender.PopulateTransactions(types.NONCE_TYPE_NONCE)
+		assert.Error(t, err, name)
+		setNextNonce(c.second)
+
+		failed.Gas = types.NewBigInt(21000)
+		if c.explicit != nil {
+			failed.Nonce = types.NewBigInt(*c.explicit)
+		}
+		if c.full {
+			failed.From, failed.ChainID, failed.GasPrice = &account.List()[0], types.NewUint(1), types.NewBigInt(1)
+			failed.Value, failed.EpochHeight = types.NewBigInt(0), types.NewUint64(1)
+		}
+		_, _, err = sender.SignAndSend()
+		if c.err != "" {
+			assert.ErrorContains(t, err, c.err, name)
+		} else {
+			assert.NoError(t, err, name)
+		}
+		assert.Equal(t, c.expect, nonces, name)
+	}
+}
+
+func newUint64(value uint64) *uint64 {
+	return &value
+}
+
 func TestBulkSenderPopulatesFeesByType(t *testing.T) {
 	requests := make(map[string]int)
 	newNode := func(block map[string]string) *mockrpc.Node {
