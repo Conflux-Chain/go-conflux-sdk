@@ -52,11 +52,28 @@ func (b *BulkSender) PopulateTransactions(nonceSource types.NonceType) ([]*types
 	if err != nil {
 		return nil, err
 	}
-	// set them after all checks, so that no transaction is bound to the network of client if any is rejected
+
+	// populate the copies, so that no transaction is bound to the network of client if failed
+	populated := &BulkSender{signableCaller: b.signableCaller, unsignedTxs: txs}
+	estimateErrs, err := populated.populateCompleted(nonceSource, gasPrice, epochHeight)
+	if err != nil {
+		return nil, err
+	}
 	for i, utx := range b.unsignedTxs {
-		*utx = txs[i]
+		*utx = *txs[i]
 	}
 
+	// return results, estimatErrs
+	b.isPopulated = true
+	if estimateErrs != nil {
+		b.bulkEstimateErrors = estimateErrs
+		return b.unsignedTxs, b.bulkEstimateErrors
+	}
+	return b.unsignedTxs, nil
+}
+
+// populateCompleted fills the missing fields of transactions of which the addresses and chain ID are completed.
+func (b *BulkSender) populateCompleted(nonceSource types.NonceType, gasPrice *hexutil.Big, epochHeight *hexutil.Uint64) (*ErrBulkEstimate, error) {
 	estimateErrs, err := b.populateGasAndStorage()
 	if err != nil {
 		return nil, err
@@ -97,30 +114,29 @@ func (b *BulkSender) PopulateTransactions(nonceSource types.NonceType) ([]*types
 			}
 		}
 	}
-
-	// return results, estimatErrs
-	b.isPopulated = true
-	if estimateErrs != nil {
-		b.bulkEstimateErrors = estimateErrs
-		return b.unsignedTxs, b.bulkEstimateErrors
-	}
-	return b.unsignedTxs, nil
+	return estimateErrs, nil
 }
 
 // completeTransactions returns the copies of transactions in queue of which the addresses and chain ID are completed, and
 // returns error if any of them belongs to another network or chain. The defaultAccount is used for the ones without from
-// address. It doesn't change the transactions.
-func (b *BulkSender) completeTransactions(defaultAccount *types.Address, networkID, chainID uint32) ([]types.UnsignedTransaction, error) {
-	txs := make([]types.UnsignedTransaction, len(b.unsignedTxs))
+// address. It doesn't change the transactions, and the one appended several times has a single copy.
+func (b *BulkSender) completeTransactions(defaultAccount *types.Address, networkID, chainID uint32) ([]*types.UnsignedTransaction, error) {
+	txs := make([]*types.UnsignedTransaction, len(b.unsignedTxs))
+	copies := make(map[*types.UnsignedTransaction]*types.UnsignedTransaction)
 	for i, utx := range b.unsignedTxs {
+		if copies[utx] != nil {
+			txs[i] = copies[utx]
+			continue
+		}
 		tx := *utx
 		if tx.From == nil {
 			tx.From = defaultAccount
 		}
-		var err error
-		if txs[i], err = addressutil.CompleteTransaction(tx, networkID, chainID); err != nil {
+		tx, err := addressutil.CompleteTransaction(tx, networkID, chainID)
+		if err != nil {
 			return nil, errors.Wrapf(err, "invalid network or chain of the %vth transaction", i)
 		}
+		txs[i], copies[utx] = &tx, &tx
 	}
 	return txs, nil
 }
@@ -403,7 +419,7 @@ func (b *BulkSender) SignAndSend() (txHashes []*types.Hash, txErrors []error, er
 	for i, utx := range b.unsignedTxs {
 		// sign the checked ones, so that the account manager of another network rejects the from address too
 		var err error
-		rawTxs[i], err = b.signableCaller.GetAccountManager().SignTransaction(txs[i])
+		rawTxs[i], err = b.signableCaller.GetAccountManager().SignTransaction(*txs[i])
 		if err != nil {
 			return nil, nil, errors.Wrapf(err, "failed to encode the %vth transaction: %+v", i, utx)
 		}

@@ -258,6 +258,36 @@ func TestBulkSenderChecksNetworkBeforeSigning(t *testing.T) {
 	}
 }
 
+// The transactions are not changed if failed to populate, so that they can be sent by the client of another network.
+func TestBulkSenderKeepsTransactionsWhenFailed(t *testing.T) {
+	key := "0x0101010101010101010101010101010101010101010101010101010101010101"
+	newSender := func(id uint32, methods ...string) *bulk.BulkSender {
+		node := mockrpc.New(t, id, id)
+		for _, method := range methods {
+			node.Return(method, "0x7")
+		}
+		client := sdk.MustNewClient(node.URL)
+		client.SetAccountManager(sdk.NewPrivatekeyAccountManager([]string{key}, id))
+		return bulk.NewBulkSender(*client)
+	}
+
+	to := cfxaddress.MustNewFromHex(contractAddress.GetHexAddress())
+	tx := &types.UnsignedTransaction{To: &to}
+	tx.Gas, tx.StorageLimit = types.NewBigInt(21000), types.NewUint64(0)
+	original := *tx
+
+	_, err := newSender(1029).AppendTransaction(tx).PopulateTransactions(types.NONCE_TYPE_NONCE)
+	assert.Error(t, err)
+	assert.Equal(t, original, *tx)
+
+	// the transaction appended several times has the same nonce
+	txs, err := newSender(1, "cfx_getNextNonce", "txpool_nextNonce").AppendTransaction(tx).AppendTransaction(tx).PopulateTransactions(types.NONCE_TYPE_NONCE)
+	assert.NoError(t, err)
+	assert.Equal(t, uint(1), uint(*tx.ChainID))
+	assert.Equal(t, uint64(7), tx.Nonce.ToInt().Uint64())
+	assert.Same(t, tx, txs[1])
+}
+
 func TestBulkSenderSignsCompletedTransactions(t *testing.T) {
 	node := mockrpc.New(t, 1, 1)
 	node.Return("cfx_getNextNonce", "0x7")

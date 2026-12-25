@@ -8,6 +8,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"sync/atomic"
 
 	"math/big"
 	"time"
@@ -38,8 +39,10 @@ type Client struct {
 	AccountManager AccountManagerOperator
 	nodeURL        string
 
+	// networkID and chainID are the ones specified by user, and the ones of node are in nodeIDs
 	networkID *uint32
 	chainID   *uint32
+	nodeIDs   *atomic.Pointer[nodeIDs]
 	option    ClientOption
 	context   context.Context
 
@@ -48,6 +51,12 @@ type Client struct {
 	rpcTxpoolClient RpcTxpoolClient
 	rpcDebugClient  RpcDebugClient
 	rpcFilterClient RpcFilterClient
+}
+
+// nodeIDs are the network ID and chain ID responded by node. They are cached together and never changed after that,
+// and the cache is shared by the shallow copies of client.
+type nodeIDs struct {
+	networkID, chainID uint32
 }
 
 // ClientOption for set keystore path and flags for retry and timeout
@@ -126,6 +135,7 @@ func NewClientWithRPCRequester(provider RpcRequester) (*Client, error) {
 func NewClientWithProvider(provider interfaces.Provider) (*Client, error) {
 	client := &Client{
 		MiddlewarableProvider: providers.NewMiddlewarableProvider(provider),
+		nodeIDs:               new(atomic.Pointer[nodeIDs]),
 	}
 	client.rpcPosClient = NewRpcPosClient(client)
 	client.rpcTxpoolClient = NewRpcTxpoolClient(client)
@@ -144,6 +154,7 @@ func newClientWithOption(nodeURL string, clientOption ClientOption) (*Client, er
 	defaults.SetDefaults(&clientOption)
 
 	client.nodeURL = nodeURL
+	client.nodeIDs = new(atomic.Pointer[nodeIDs])
 	client.option = clientOption
 
 	client.rpcPosClient = RpcPosClient{&client}
@@ -159,13 +170,13 @@ func newClientWithOption(nodeURL string, clientOption ClientOption) (*Client, er
 
 	client.MiddlewarableProvider = p
 
-	_, err = client.GetNetworkID()
+	networkID, err := client.GetNetworkID()
 	if err != nil {
 		return nil, errors.Wrap(err, "failed to get networkID")
 	}
 
 	if client.option.KeystorePath != "" {
-		am := NewAccountManager(client.option.KeystorePath, *client.networkID)
+		am := NewAccountManager(client.option.KeystorePath, networkID)
 		client.SetAccountManager(am)
 	}
 
@@ -341,33 +352,40 @@ func (client *Client) GetNetworkID() (uint32, error) {
 		return *client.networkID, nil
 	}
 
-	if err := client.cacheIDs(); err != nil {
+	ids, err := client.getNodeIDs()
+	if err != nil {
 		return 0, err
 	}
-	return *client.networkID, nil
+	return ids.networkID, nil
 }
 
-// cacheIDs caches the network ID and chain ID by a single request, and keeps the ones which are already set.
-func (client *Client) cacheIDs() error {
-	status, err := client.GetStatus()
-	if err != nil {
-		return errors.Wrap(err, "failed to get status")
+// getNodeIDs returns the cached IDs of node, and requests them if not cached. It's safe for concurrent use: the requests
+// may be duplicated, but only the first response is cached.
+func (client *Client) getNodeIDs() (*nodeIDs, error) {
+	if client.nodeIDs != nil {
+		if ids := client.nodeIDs.Load(); ids != nil {
+			return ids, nil
+		}
 	}
 
-	if client.networkID == nil {
-		networkID := uint32(status.NetworkID)
-		client.networkID = &networkID
+	status, err := client.GetStatus()
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to get status")
 	}
-	if client.chainID == nil {
-		chainID := uint32(status.ChainID)
-		client.chainID = &chainID
+
+	ids := &nodeIDs{networkID: uint32(status.NetworkID), chainID: uint32(status.ChainID)}
+	if client.nodeIDs == nil || client.nodeIDs.CompareAndSwap(nil, ids) {
+		return ids, nil
 	}
-	return nil
+	return client.nodeIDs.Load(), nil
 }
 
 // GetNetworkIDCached returns chached networkID created when new client
 func (client *Client) GetNetworkIDCached() uint32 {
-	return *client.networkID
+	if client.networkID != nil {
+		return *client.networkID
+	}
+	return client.nodeIDs.Load().networkID
 }
 
 // GetNetworkID returns networkID of connecting conflux node
@@ -376,15 +394,19 @@ func (client *Client) GetChainID() (uint32, error) {
 		return *client.chainID, nil
 	}
 
-	if err := client.cacheIDs(); err != nil {
+	ids, err := client.getNodeIDs()
+	if err != nil {
 		return 0, err
 	}
-	return *client.chainID, nil
+	return ids.chainID, nil
 }
 
 // GetChainIDCached returns chached networkID created when new client
 func (client *Client) GetChainIDCached() uint32 {
-	return *client.chainID
+	if client.chainID != nil {
+		return *client.chainID
+	}
+	return client.nodeIDs.Load().chainID
 }
 
 // GetEpochNumber returns the highest or specified epoch number.
@@ -789,7 +811,18 @@ func (client *Client) CreateUnsignedTransaction(from types.Address, to types.Add
 }
 
 // ApplyUnsignedTransactionDefault set empty fields to value fetched from conflux node.
+//
+// The tx is not changed if it returns error, so that it can be sent by the client of another network or chain.
 func (client *Client) ApplyUnsignedTransactionDefault(tx *types.UnsignedTransaction) error {
+	completed := *tx
+	if err := client.applyUnsignedTransactionDefault(&completed); err != nil {
+		return err
+	}
+	*tx = completed
+	return nil
+}
+
+func (client *Client) applyUnsignedTransactionDefault(tx *types.UnsignedTransaction) error {
 
 	networkID, err := client.GetNetworkID()
 	if err != nil {
@@ -802,8 +835,7 @@ func (client *Client) ApplyUnsignedTransactionDefault(tx *types.UnsignedTransact
 	}
 
 	if client != nil {
-		from := tx.From
-		if from == nil {
+		if tx.From == nil {
 			//TODO: return error if client.AccountManager is nil?
 			if client.AccountManager == nil {
 				return errors.New("failed to get account manager")
@@ -817,17 +849,13 @@ func (client *Client) ApplyUnsignedTransactionDefault(tx *types.UnsignedTransact
 				if defaultAccount == nil {
 					return errors.New("no account found")
 				}
-				from = defaultAccount
+				tx.From = defaultAccount
 			}
 		}
-		// change tx after all checks, so that it's not bound to the network of client if it's rejected
-		completed := *tx
-		completed.From = from
-		completed, err = addressutil.CompleteTransaction(completed, networkID, chainID)
+		*tx, err = addressutil.CompleteTransaction(*tx, networkID, chainID)
 		if err != nil {
 			return err
 		}
-		*tx = completed
 
 		if tx.Nonce == nil {
 			nonce, err := client.GetNextUsableNonce(*tx.From)
@@ -1446,6 +1474,11 @@ func (client *Client) genRPCParams(args ...interface{}) ([]interface{}, error) {
 	for _, arg := range args {
 		if utils.IsNil(arg) {
 			params = append(params, nil)
+			continue
+		}
+		// the network is not needed, and the provider may only support filters and subscriptions
+		if filter, ok := arg.(types.LogFilter); ok && len(filter.Address) == 0 {
+			params = append(params, arg)
 			continue
 		}
 

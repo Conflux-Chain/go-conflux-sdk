@@ -9,6 +9,8 @@ import (
 	"net/http/httptest"
 	"net/http/httputil"
 	"net/url"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/Conflux-Chain/go-conflux-sdk/constants"
@@ -17,6 +19,7 @@ import (
 	"github.com/Conflux-Chain/go-conflux-sdk/types/cfxaddress"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/crypto"
+	rpc "github.com/openweb3/go-rpc-provider"
 	providers "github.com/openweb3/go-rpc-provider/provider_wrapper"
 	"github.com/stretchr/testify/assert"
 )
@@ -382,13 +385,90 @@ func TestNetworkAndChainIDAreCachedBySingleRequest(t *testing.T) {
 	client = newClient()
 	client.SetNetworkId(9)
 	check(client, 9, 2)
+
+	// the cache is shared by copies, but the specified ones are not
+	client = newClient()
+	copied := client.WithContext(context.Background())
+	copied.SetChainId(9)
+	check(copied, 3, 9)
+	check(client, 3, 2)
+	assert.Equal(t, uint32(2), client.GetChainIDCached())
+	assert.Equal(t, uint32(9), copied.GetChainIDCached())
+}
+
+func TestNodeIDsConcurrently(t *testing.T) {
+	node := mockrpc.New(t, 1029, 1029)
+	var requests int32
+	node.Handle("cfx_getStatus", func([]json.RawMessage) (interface{}, error) {
+		if atomic.AddInt32(&requests, 1) == 1 {
+			return nil, errors.New("node is busy")
+		}
+		return map[string]string{"chainId": "0x2", "networkId": "0x3"}, nil
+	})
+	provider, err := providers.NewBaseProvider(context.Background(), node.URL)
+	assert.NoError(t, err)
+	client, err := NewClientWithProvider(provider)
+	assert.NoError(t, err)
+
+	// the error is not cached
+	_, err = client.GetChainID()
+	assert.Error(t, err)
+
+	var wg sync.WaitGroup
+	for i := 0; i < 20; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			c := client
+			if i%2 == 0 {
+				c = client.WithContext(context.Background())
+			}
+			networkID, err := c.GetNetworkID()
+			assert.NoError(t, err)
+			chainID, err := c.GetChainID()
+			assert.NoError(t, err)
+			assert.Equal(t, []uint32{3, 2}, []uint32{networkID, chainID})
+		}(i)
+	}
+	wg.Wait()
+}
+
+// The provider may only support filters.
+func TestLogFilterWithoutAddressNeedsNoStatus(t *testing.T) {
+	node := mockrpc.New(t, 1, 1)
+	node.Handle("cfx_getStatus", func([]json.RawMessage) (interface{}, error) { return nil, errors.New("not supported") })
+	node.Return("cfx_newFilter", "0x1")
+	node.Return("cfx_getLogs", []types.Log{})
+	provider, err := providers.NewBaseProvider(context.Background(), node.URL)
+	assert.NoError(t, err)
+	client, err := NewClientWithProvider(provider)
+	assert.NoError(t, err)
+
+	filter := types.LogFilter{Topics: [][]types.Hash{{"0x1111111111111111111111111111111111111111111111111111111111111111"}}}
+	_, err = client.Filter().NewFilter(filter)
+	assert.NoError(t, err)
+	_, err = client.GetLogs(filter)
+	assert.NoError(t, err)
+	// it's rejected by the provider because http doesn't support subscription
+	_, err = client.SubscribeLogs(make(chan types.SubscriptionLog), filter)
+	assert.ErrorIs(t, err, rpc.ErrNotificationsUnsupported)
+
+	filter.Address = []types.Address{cfxaddress.MustNewFromHex("0x8000000000000000000000000000000000000001", 1)}
+	_, err = client.Filter().NewFilter(filter)
+	assert.ErrorContains(t, err, "not supported")
 }
 
 // The addresses of users must not be changed, otherwise a request rejected by the client of a wrong network
 // can't be sent by the right one.
 func TestRejectedRequestCanBeRetried(t *testing.T) {
+	var mainnetNode *mockrpc.Node
 	newClient := func(id uint32) *Client {
 		node := mockrpc.New(t, id, id)
+		if id == 1029 {
+			mainnetNode = node
+		} else {
+			node.Return("txpool_nextNonce", "0x7")
+		}
 		node.Return("cfx_call", "0x")
 		node.Return("cfx_estimateGasAndCollateral", map[string]string{"gasLimit": "0x5208", "gasUsed": "0x5208", "storageCollateralized": "0x0"})
 		node.Return("cfx_sendRawTransaction", "0x1111111111111111111111111111111111111111111111111111111111111111")
@@ -418,6 +498,21 @@ func TestRejectedRequestCanBeRetried(t *testing.T) {
 		assert.Equal(t, originalTo, to)
 	}
 	assert.Equal(t, account.String(), tx.From.String())
+
+	// the transaction is not changed if failed to get any default value
+	unbound := types.UnsignedTransaction{To: &from}
+	unbound.From, unbound.GasPrice = &from, types.NewBigInt(1)
+	for _, nonce := range []*hexutil.Big{nil, types.NewBigInt(0)} {
+		tx := unbound
+		tx.Nonce = nonce
+		original := tx
+		mainnetNode.Handle("cfx_estimateGasAndCollateral", func([]json.RawMessage) (interface{}, error) { return nil, errors.New("node is busy") })
+		assert.Error(t, mainnet.ApplyUnsignedTransactionDefault(&tx))
+		assert.Equal(t, original, tx)
+		assert.NoError(t, testnet.ApplyUnsignedTransactionDefault(&tx))
+		assert.Equal(t, account.String(), tx.From.String())
+		assert.Equal(t, uint(1), uint(*tx.ChainID))
+	}
 
 	// the default account is not set to the rejected transaction
 	tx.From = nil
