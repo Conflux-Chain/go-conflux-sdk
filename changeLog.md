@@ -37,6 +37,7 @@ Behavior changes, please check them before upgrading
 -   Nil params of RPCs are sent as null instead of being skipped if there are other params after them
 -   `unit.NewDripFromString` without unit only accepts decimal, for example `0123` is 123 instead of 83, and `0x10` is invalid
 -   `TransactionStatus` returns error when unmarshalling unknown status
+-   `BulkSender` with `NONCE_TYPE_AUTO` and `bulk.CheckIfUser1stTxIsPending` return error if failed to get the pending transactions of account, it was treated as no pending transactions before
 
 Features
 -   Add `GenUnsignedTransactionWithError` and `GenRequestWithError` to `bind.BoundContract`, and deprecate `GenUnsignedTransaction` and `GenRequest` which ignore the error of packing params

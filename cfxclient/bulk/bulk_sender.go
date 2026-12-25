@@ -497,7 +497,13 @@ func (b *BulkSender) getSenderPendingStatus() (map[string]bool, error) {
 
 	senderPendingTxRes := make(map[string]*pendingTxRes)
 	for _, v := range b.unsignedTxs {
-		senderPendingTxRes[nonceKey(v.From)] = &pendingTxRes{from: *v.From}
+		// the status is only used to generate nonces
+		if v.Nonce == nil {
+			senderPendingTxRes[nonceKey(v.From)] = &pendingTxRes{from: *v.From}
+		}
+	}
+	if len(senderPendingTxRes) == 0 {
+		return nil, nil
 	}
 
 	bulkCaller := NewBulkCaller(b.signableCaller)
@@ -514,6 +520,9 @@ func (b *BulkSender) getSenderPendingStatus() (map[string]bool, error) {
 
 	result := make(map[string]bool)
 	for user, v := range senderPendingTxRes {
+		if *v.err != nil {
+			return nil, errors.Wrapf(*v.err, "failed to get pending transactions of %v", v.from)
+		}
 		if v.res.PendingCount > 0 && v.res.FirstTxStatus != nil {
 			isPending, _ := v.res.FirstTxStatus.IsPending()
 			result[user] = isPending

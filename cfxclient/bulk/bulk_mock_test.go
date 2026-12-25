@@ -586,6 +586,57 @@ func TestBulkSenderGeneratesNoncesAgainWhenChanged(t *testing.T) {
 	}
 }
 
+// The nonce can't be selected automatically if the status of pending transactions is unknown.
+func TestBulkSenderFailsToGetPendingStatus(t *testing.T) {
+	node := mockrpc.New(t, 1, 1)
+	node.Return("cfx_getNextNonce", "0x7")
+	node.Return("txpool_nextNonce", "0x9")
+	client := sdk.MustNewClient(node.URL)
+	am := sdk.NewPrivatekeyAccountManager([]string{"0x0101010101010101010101010101010101010101010101010101010101010101"}, 1)
+	client.SetAccountManager(am)
+	account := am.List()[0]
+
+	populate := func(nonce *hexutil.Big) (*types.UnsignedTransaction, error) {
+		tx := &types.UnsignedTransaction{To: &contractAddress}
+		tx.Nonce, tx.Gas, tx.StorageLimit = nonce, types.NewBigInt(21000), types.NewUint64(0)
+		_, err := bulk.NewBulkSender(*client).AppendTransaction(tx).PopulateTransactions(types.NONCE_TYPE_AUTO)
+		return tx, err
+	}
+	setStatus := func(status interface{}) {
+		node.Return("cfx_getAccountPendingTransactions", map[string]interface{}{"pendingTransactions": []string{}, "firstTxStatus": status, "pendingCount": "0x1"})
+	}
+
+	for _, c := range []struct {
+		status  interface{}
+		expect  uint64
+		pending bool
+	}{{map[string]string{"pending": "notEnoughCash"}, 7, true}, {"ready", 9, false}, {nil, 9, false}} {
+		setStatus(c.status)
+		tx, err := populate(nil)
+		assert.NoError(t, err)
+		assert.Equal(t, c.expect, tx.Nonce.ToInt().Uint64())
+		pending, err := bulk.CheckIfUser1stTxIsPending(bulk.NewBulkCaller(client), []types.Address{account})
+		assert.NoError(t, err)
+		assert.Equal(t, c.pending, pending[account.String()])
+	}
+
+	check := func(expectErr string) {
+		tx, err := populate(nil)
+		assert.ErrorContains(t, err, expectErr)
+		assert.Nil(t, tx.Nonce)
+		_, err = bulk.CheckIfUser1stTxIsPending(bulk.NewBulkCaller(client), []types.Address{account})
+		assert.ErrorContains(t, err, expectErr)
+
+		// the status is not required if the nonce is specified by user
+		_, err = populate(types.NewBigInt(1))
+		assert.NoError(t, err)
+	}
+	setStatus(map[string]string{"unknown": "reason"})
+	check("unknown transaction status")
+	node.Handle("cfx_getAccountPendingTransactions", func([]json.RawMessage) (interface{}, error) { return nil, errors.New("node is busy") })
+	check("node is busy")
+}
+
 func newUint64(value uint64) *uint64 {
 	return &value
 }
