@@ -6,15 +6,16 @@ package sdk
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"sync/atomic"
 
 	"math/big"
-	"reflect"
 	"time"
 
 	"github.com/Conflux-Chain/go-conflux-sdk/constants"
+	"github.com/Conflux-Chain/go-conflux-sdk/internal/addressutil"
 	"github.com/Conflux-Chain/go-conflux-sdk/types"
 	"github.com/Conflux-Chain/go-conflux-sdk/types/cfxaddress"
 	sdkerrors "github.com/Conflux-Chain/go-conflux-sdk/types/errors"
@@ -39,8 +40,10 @@ type Client struct {
 	AccountManager AccountManagerOperator
 	nodeURL        string
 
+	// networkID and chainID are the ones specified by user, and the ones of node are in nodeIDs
 	networkID *uint32
 	chainID   *uint32
+	nodeIDs   *atomic.Pointer[nodeIDs]
 	option    ClientOption
 	context   context.Context
 
@@ -49,6 +52,12 @@ type Client struct {
 	rpcTxpoolClient RpcTxpoolClient
 	rpcDebugClient  RpcDebugClient
 	rpcFilterClient RpcFilterClient
+}
+
+// nodeIDs are the network ID and chain ID responded by node. They are cached together and never changed after that,
+// and the cache is shared by the shallow copies of client.
+type nodeIDs struct {
+	networkID, chainID uint32
 }
 
 // ClientOption for set keystore path and flags for retry and timeout
@@ -127,6 +136,7 @@ func NewClientWithRPCRequester(provider RpcRequester) (*Client, error) {
 func NewClientWithProvider(provider interfaces.Provider) (*Client, error) {
 	client := &Client{
 		MiddlewarableProvider: providers.NewMiddlewarableProvider(provider),
+		nodeIDs:               new(atomic.Pointer[nodeIDs]),
 	}
 	client.rpcPosClient = NewRpcPosClient(client)
 	client.rpcTxpoolClient = NewRpcTxpoolClient(client)
@@ -145,6 +155,7 @@ func newClientWithOption(nodeURL string, clientOption ClientOption) (*Client, er
 	defaults.SetDefaults(&clientOption)
 
 	client.nodeURL = nodeURL
+	client.nodeIDs = new(atomic.Pointer[nodeIDs])
 	client.option = clientOption
 
 	client.rpcPosClient = RpcPosClient{&client}
@@ -160,13 +171,13 @@ func newClientWithOption(nodeURL string, clientOption ClientOption) (*Client, er
 
 	client.MiddlewarableProvider = p
 
-	_, err = client.GetNetworkID()
+	networkID, err := client.GetNetworkID()
 	if err != nil {
 		return nil, errors.Wrap(err, "failed to get networkID")
 	}
 
 	if client.option.KeystorePath != "" {
-		am := NewAccountManager(client.option.KeystorePath, *client.networkID)
+		am := NewAccountManager(client.option.KeystorePath, networkID)
 		client.SetAccountManager(am)
 	}
 
@@ -342,19 +353,40 @@ func (client *Client) GetNetworkID() (uint32, error) {
 		return *client.networkID, nil
 	}
 
-	status, err := client.GetStatus()
+	ids, err := client.getNodeIDs()
 	if err != nil {
-		return 0, errors.Wrap(err, "failed to get status")
+		return 0, err
+	}
+	return ids.networkID, nil
+}
+
+// getNodeIDs returns the cached IDs of node, and requests them if not cached. It's safe for concurrent use: the requests
+// may be duplicated, but only the first response is cached.
+func (client *Client) getNodeIDs() (*nodeIDs, error) {
+	if client.nodeIDs != nil {
+		if ids := client.nodeIDs.Load(); ids != nil {
+			return ids, nil
+		}
 	}
 
-	client.networkID = new(uint32)
-	atomic.StoreUint32(client.networkID, uint32(status.NetworkID))
-	return *client.networkID, nil
+	status, err := client.GetStatus()
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to get status")
+	}
+
+	ids := &nodeIDs{networkID: uint32(status.NetworkID), chainID: uint32(status.ChainID)}
+	if client.nodeIDs == nil || client.nodeIDs.CompareAndSwap(nil, ids) {
+		return ids, nil
+	}
+	return client.nodeIDs.Load(), nil
 }
 
 // GetNetworkIDCached returns chached networkID created when new client
 func (client *Client) GetNetworkIDCached() uint32 {
-	return *client.networkID
+	if client.networkID != nil {
+		return *client.networkID
+	}
+	return client.nodeIDs.Load().networkID
 }
 
 // GetNetworkID returns networkID of connecting conflux node
@@ -363,19 +395,19 @@ func (client *Client) GetChainID() (uint32, error) {
 		return *client.chainID, nil
 	}
 
-	status, err := client.GetStatus()
+	ids, err := client.getNodeIDs()
 	if err != nil {
-		return 0, errors.Wrap(err, "failed to get status")
+		return 0, err
 	}
-
-	client.chainID = new(uint32)
-	atomic.StoreUint32(client.chainID, uint32(status.ChainID))
-	return *client.chainID, nil
+	return ids.chainID, nil
 }
 
 // GetChainIDCached returns chached networkID created when new client
 func (client *Client) GetChainIDCached() uint32 {
-	return *client.chainID
+	if client.chainID != nil {
+		return *client.chainID
+	}
+	return client.nodeIDs.Load().chainID
 }
 
 // GetEpochNumber returns the highest or specified epoch number.
@@ -780,7 +812,18 @@ func (client *Client) CreateUnsignedTransaction(from types.Address, to types.Add
 }
 
 // ApplyUnsignedTransactionDefault set empty fields to value fetched from conflux node.
+//
+// The tx is not changed if it returns error, so that it can be sent by the client of another network or chain.
 func (client *Client) ApplyUnsignedTransactionDefault(tx *types.UnsignedTransaction) error {
+	completed := *tx
+	if err := client.applyUnsignedTransactionDefault(&completed); err != nil {
+		return err
+	}
+	*tx = completed
+	return nil
+}
+
+func (client *Client) applyUnsignedTransactionDefault(tx *types.UnsignedTransaction) error {
 
 	networkID, err := client.GetNetworkID()
 	if err != nil {
@@ -810,8 +853,10 @@ func (client *Client) ApplyUnsignedTransactionDefault(tx *types.UnsignedTransact
 				tx.From = defaultAccount
 			}
 		}
-		tx.From.CompleteByNetworkID(networkID)
-		tx.To.CompleteByNetworkID(networkID)
+		*tx, err = addressutil.CompleteTransaction(*tx, networkID, chainID)
+		if err != nil {
+			return err
+		}
 
 		if tx.Nonce == nil {
 			nonce, err := client.GetNextUsableNonce(*tx.From)
@@ -822,17 +867,21 @@ func (client *Client) ApplyUnsignedTransactionDefault(tx *types.UnsignedTransact
 			tx.Nonce = &tmp
 		}
 
-		if tx.ChainID == nil {
-			chainID := hexutil.Uint(chainID)
-			tx.ChainID = &chainID
-		}
-
 		if tx.EpochHeight == nil {
 			epoch, err := client.GetEpochNumber(types.EpochLatestState)
 			if err != nil {
 				return errors.Wrap(err, "failed to get the latest state epoch number")
 			}
 			tx.EpochHeight = types.NewUint64(epoch.ToInt().Uint64())
+		}
+
+		// The node rejects to estimate with maxPriorityFeePerGas only, so complete the dynamic fees before estimating.
+		hasDynamicFees := tx.MaxFeePerGas != nil || tx.MaxPriorityFeePerGas != nil ||
+			(tx.Type != nil && *tx.Type == types.TRANSACTION_TYPE_1559)
+		if hasDynamicFees {
+			if err := client.populateTxtypeAndGasPrice(tx); err != nil {
+				return err
+			}
 		}
 
 		// The gas and storage limit may be influnced by all fileds of transaction ,so set them at last step.
@@ -854,8 +903,10 @@ func (client *Client) ApplyUnsignedTransactionDefault(tx *types.UnsignedTransact
 			}
 		}
 
-		if err := client.populateTxtypeAndGasPrice(tx); err != nil {
-			return err
+		if !hasDynamicFees {
+			if err := client.populateTxtypeAndGasPrice(tx); err != nil {
+				return err
+			}
 		}
 
 		tx.ApplyDefault()
@@ -869,12 +920,17 @@ func (client *Client) populateTxtypeAndGasPrice(tx *types.UnsignedTransaction) e
 		return errors.New("both gasPrice and (maxFeePerGas or maxPriorityFeePerGas) specified")
 	}
 
+	has1559 := tx.MaxFeePerGas != nil || tx.MaxPriorityFeePerGas != nil
+
+	// they are lost after signing, so the gas price may be larger than the one accepted by user
+	if has1559 && tx.Type != nil && *tx.Type != types.TRANSACTION_TYPE_1559 {
+		return errors.Errorf("maxFeePerGas or maxPriorityFeePerGas specified for transaction of type %v", *tx.Type)
+	}
+
 	if tx.GasPrice != nil && (tx.Type == nil || *tx.Type == types.TRANSACTION_TYPE_LEGACY) {
 		tx.Type = types.TRANSACTION_TYPE_LEGACY.Ptr()
 		return nil
 	}
-
-	has1559 := tx.MaxFeePerGas != nil || tx.MaxPriorityFeePerGas != nil
 
 	gasFeeData, err := client.getFeeData()
 	if err != nil {
@@ -907,16 +963,21 @@ func (client *Client) populateTxtypeAndGasPrice(tx *types.UnsignedTransaction) e
 	if *tx.Type == types.TRANSACTION_TYPE_1559 {
 		if tx.GasPrice != nil {
 			tx.MaxFeePerGas = tx.GasPrice
-			tx.MaxPriorityFeePerGas = tx.GasPrice
+			tx.MaxPriorityFeePerGas = types.NewBigIntByRaw(new(big.Int).Set(tx.GasPrice.ToInt()))
 			tx.GasPrice = nil
 			return nil
 		}
 
+		if (tx.MaxPriorityFeePerGas == nil || tx.MaxFeePerGas == nil) && !gasFeeData.isSupport1559() {
+			return errors.New("not support 1559 but the type of transaction is 1559")
+		}
 		if tx.MaxPriorityFeePerGas == nil {
-			tx.MaxPriorityFeePerGas = (*hexutil.Big)(gasFeeData.maxPriorityFeePerGas)
+			tx.MaxPriorityFeePerGas = gasFeeData.maxPriorityFeePerGas
 		}
 		if tx.MaxFeePerGas == nil {
-			tx.MaxFeePerGas = (*hexutil.Big)(gasFeeData.maxFeePerGas)
+			// use the priority fee of tx, which may be specified by user and larger than the one of node
+			maxFeePerGas := new(big.Int).Mul(gasFeeData.baseFeePerGas.ToInt(), big.NewInt(2))
+			tx.MaxFeePerGas = types.NewBigIntByRaw(maxFeePerGas.Add(maxFeePerGas, tx.MaxPriorityFeePerGas.ToInt()))
 		}
 		if tx.MaxFeePerGas.ToInt().Cmp(tx.MaxPriorityFeePerGas.ToInt()) < 0 {
 			return fmt.Errorf("maxFeePerGas (%v) < maxPriorityFeePerGas (%v)", tx.MaxFeePerGas, tx.MaxPriorityFeePerGas)
@@ -934,12 +995,12 @@ func (client *Client) populateTxtypeAndGasPrice(tx *types.UnsignedTransaction) e
 
 type gasFeeData struct {
 	gasPrice             *hexutil.Big
-	maxFeePerGas         *hexutil.Big
+	baseFeePerGas        *hexutil.Big
 	maxPriorityFeePerGas *hexutil.Big
 }
 
 func (g gasFeeData) isSupport1559() bool {
-	return g.maxPriorityFeePerGas != nil && g.maxFeePerGas != nil
+	return g.maxPriorityFeePerGas != nil && g.baseFeePerGas != nil
 }
 
 func (client *Client) getFeeData() (*gasFeeData, error) {
@@ -955,9 +1016,11 @@ func (client *Client) getFeeData() (*gasFeeData, error) {
 	if err != nil {
 		return nil, err
 	}
-	basefee := block.BaseFeePerGas
+	if block == nil {
+		return nil, errors.New("failed to get the latest state block, the response is null")
+	}
 
-	if basefee == nil {
+	if block.BaseFeePerGas == nil {
 		return data, nil
 	}
 
@@ -965,11 +1028,11 @@ func (client *Client) getFeeData() (*gasFeeData, error) {
 	if err != nil {
 		return nil, err
 	}
+	if priorityFeePerGas == nil {
+		return nil, errors.New("failed to get max priority fee, the response is null")
+	}
 
-	data.maxPriorityFeePerGas = priorityFeePerGas
-	maxFeePerGas := new(big.Int).Mul(basefee.ToInt(), big.NewInt(2))
-	maxFeePerGas = new(big.Int).Add(maxFeePerGas, data.maxPriorityFeePerGas.ToInt())
-	data.maxFeePerGas = types.NewBigIntByRaw(maxFeePerGas)
+	data.baseFeePerGas, data.maxPriorityFeePerGas = block.BaseFeePerGas, priorityFeePerGas
 	return data, nil
 }
 
@@ -1114,133 +1177,102 @@ func (client *Client) GetEpochReceipts(epoch types.EpochOrBlockHash, include_eth
 
 // =======Batch=======
 
-// BatchGetTxByHashes requests transaction informations in bulk by txhashes
-func (client *Client) BatchGetTxByHashes(txhashes []types.Hash) (map[types.Hash]*types.Transaction, error) {
-	if len(txhashes) == 0 {
-		return make(map[types.Hash]*types.Transaction), nil
-	}
-
-	cache := make(map[types.Hash]*rpc.BatchElem)
-	for i := range txhashes {
-		if cache[txhashes[i]] == nil {
-			be := rpc.BatchElem{
-				Method: "cfx_getTransactionByHash",
-				Args:   []interface{}{txhashes[i]},
-				Result: &types.Transaction{},
-			}
-			cache[txhashes[i]] = &be
-		}
-	}
-
-	bes := make([]rpc.BatchElem, 0, len(cache))
-	for _, v := range cache {
-		bes = append(bes, *v)
-	}
-	// fmt.Printf("send BatchItems: %+v \n", bes)
+// batchCallAll sends all requests in a single batch, and returns error if any of them failed.
+func (client *Client) batchCallAll(bes []rpc.BatchElem) error {
 	if err := client.BatchCallRPC(bes); err != nil {
+		return err
+	}
+
+	var first *rpc.BatchElem
+	failed := 0
+	for i := range bes {
+		if bes[i].Error == nil {
+			continue
+		}
+		if first == nil {
+			first = &bes[i]
+		}
+		failed++
+	}
+	if first == nil {
+		return nil
+	}
+	return errors.WithMessagef(first.Error, "%v of %v requests in batch failed, the first one is %v with params %v",
+		failed, len(bes), first.Method, first.Args)
+}
+
+// batchGet requests the values of keys in a single batch, duplicated keys are requested once. The value is nil if node
+// responds null. It returns nil map and error if any request failed.
+func batchGet[K comparable, V any](client *Client, keys []K, method string, extraArgs ...interface{}) (map[K]*V, error) {
+	values := make(map[K]*V)
+	if len(keys) == 0 {
+		return values, nil
+	}
+
+	requested := make(map[K]bool)
+	uniqueKeys := make([]K, 0, len(keys))
+	bes := make([]rpc.BatchElem, 0, len(keys))
+	for _, key := range keys {
+		if requested[key] {
+			continue
+		}
+		requested[key] = true
+		uniqueKeys = append(uniqueKeys, key)
+		bes = append(bes, rpc.BatchElem{
+			Method: method,
+			Args:   append([]interface{}{key}, extraArgs...),
+			Result: new(*V),
+		})
+	}
+
+	if err := client.batchCallAll(bes); err != nil {
 		return nil, err
 	}
 
-	hashToTxMap := make(map[types.Hash]*types.Transaction)
-	for _, th := range txhashes {
-		be := cache[th]
-		if reflect.DeepEqual(be.Result, types.Transaction{}) {
-			hashToTxMap[th] = nil
-			continue
-		}
-		hashToTxMap[th] = be.Result.(*types.Transaction)
+	for i, key := range uniqueKeys {
+		values[key] = *bes[i].Result.(**V)
 	}
+	return values, nil
+}
 
-	return hashToTxMap, nil
+// batchGetBlockSummarys is same as batchGet, but the blocks not found are not in the result.
+func batchGetBlockSummarys[K comparable](client *Client, keys []K, method string) (map[K]*types.BlockSummary, error) {
+	blocks, err := batchGet[K, types.BlockSummary](client, keys, method, false)
+	for key, block := range blocks {
+		if block == nil {
+			delete(blocks, key)
+		}
+	}
+	return blocks, err
+}
+
+// BatchGetTxByHashes requests transaction informations in bulk by txhashes
+//
+// The value is nil if the transaction is not found. It returns nil map and error if any request failed, please use
+// bulk.BulkCaller to get the result and error of each request.
+func (client *Client) BatchGetTxByHashes(txhashes []types.Hash) (map[types.Hash]*types.Transaction, error) {
+	return batchGet[types.Hash, types.Transaction](client, txhashes, "cfx_getTransactionByHash")
 }
 
 // BatchGetBlockSummarys requests block summary informations in bulk by blockhashes
+//
+// The blocks not found are not in the result. It returns nil map and error if any request failed, please use
+// bulk.BulkCaller to get the result and error of each request.
 func (client *Client) BatchGetBlockSummarys(blockhashes []types.Hash) (map[types.Hash]*types.BlockSummary, error) {
-
-	if len(blockhashes) == 0 {
-		return make(map[types.Hash]*types.BlockSummary), nil
-	}
-
-	cache := make(map[types.Hash]*rpc.BatchElem)
-
-	for i := range blockhashes {
-		if cache[blockhashes[i]] == nil {
-			be := rpc.BatchElem{
-				Method: "cfx_getBlockByHash",
-				Args:   []interface{}{blockhashes[i], false},
-				Result: &types.BlockSummary{},
-			}
-			cache[blockhashes[i]] = &be
-		}
-	}
-
-	// generate bes
-	bes := make([]rpc.BatchElem, 0, len(cache))
-	for _, v := range cache {
-		bes = append(bes, *v)
-	}
-
-	if err := client.BatchCallRPC(bes); err != nil {
-		return nil, err
-	}
-
-	hashToBlocksummaryMap := make(map[types.Hash]*types.BlockSummary)
-
-	for _, bh := range blockhashes {
-		be := cache[bh]
-		if reflect.DeepEqual(be.Result, &types.BlockSummary{}) {
-			delete(hashToBlocksummaryMap, bh)
-			continue
-		}
-		hashToBlocksummaryMap[bh] = be.Result.(*types.BlockSummary)
-	}
-	return hashToBlocksummaryMap, nil
+	return batchGetBlockSummarys(client, blockhashes, "cfx_getBlockByHash")
 }
 
 // BatchGetBlockSummarysByNumber requests block summary informations in bulk by blocknumbers
+//
+// The blocks not found are not in the result. It returns nil map and error if any request failed, please use
+// bulk.BulkCaller to get the result and error of each request.
 func (client *Client) BatchGetBlockSummarysByNumber(blocknumbers []hexutil.Uint64) (map[hexutil.Uint64]*types.BlockSummary, error) {
-
-	if len(blocknumbers) == 0 {
-		return make(map[hexutil.Uint64]*types.BlockSummary), nil
-	}
-
-	cache := make(map[hexutil.Uint64]*rpc.BatchElem)
-
-	for i := range blocknumbers {
-		if cache[blocknumbers[i]] == nil {
-			be := rpc.BatchElem{
-				Method: "cfx_getBlockByBlockNumber",
-				Args:   []interface{}{blocknumbers[i], false},
-				Result: &types.BlockSummary{},
-			}
-			cache[blocknumbers[i]] = &be
-		}
-	}
-
-	// generate bes
-	bes := make([]rpc.BatchElem, 0, len(cache))
-	for _, v := range cache {
-		bes = append(bes, *v)
-	}
-
-	if err := client.BatchCallRPC(bes); err != nil {
-		return nil, err
-	}
-
-	numberToBlocksummaryMap := make(map[hexutil.Uint64]*types.BlockSummary)
-
-	for _, bn := range blocknumbers {
-		be := cache[bn]
-		if reflect.DeepEqual(be.Result, &types.BlockSummary{}) {
-			delete(numberToBlocksummaryMap, bn)
-			continue
-		}
-		numberToBlocksummaryMap[bn] = be.Result.(*types.BlockSummary)
-	}
-	return numberToBlocksummaryMap, nil
+	return batchGetBlockSummarys(client, blocknumbers, "cfx_getBlockByBlockNumber")
 }
 
 // BatchGetRawBlockConfirmationRisk requests raw confirmation risk informations in bulk by blockhashes
+//
+// It returns nil map and error if any request failed, because an unknown risk must not be missed.
 func (client *Client) BatchGetRawBlockConfirmationRisk(blockhashes []types.Hash) (map[types.Hash]*big.Int, error) {
 
 	if len(blockhashes) == 0 {
@@ -1266,15 +1298,9 @@ func (client *Client) BatchGetRawBlockConfirmationRisk(blockhashes []types.Hash)
 		bes = append(bes, *v)
 	}
 
-	if err := client.BatchCallRPC(bes); err != nil {
-		return nil, err
-	}
-
 	// the risk is unknown if failed to request, it must not be regarded as no risk
-	for _, be := range bes {
-		if be.Error != nil {
-			return nil, errors.Wrapf(be.Error, "failed to get confirmation risk of block %v", be.Args[0])
-		}
+	if err := client.batchCallAll(bes); err != nil {
+		return nil, err
 	}
 
 	// get block summary of blockhashes without risk
@@ -1318,6 +1344,8 @@ func (client *Client) BatchGetRawBlockConfirmationRisk(blockhashes []types.Hash)
 }
 
 // BatchGetBlockConfirmationRisk acquires confirmation risk informations in bulk by blockhashes
+//
+// It returns nil map and error if any request failed, because an unknown risk must not be missed.
 func (client *Client) BatchGetBlockConfirmationRisk(blockhashes []types.Hash) (map[types.Hash]*big.Float, error) {
 	hashToRiskMap, err := client.BatchGetRawBlockConfirmationRisk(blockhashes)
 	if err != nil {
@@ -1348,7 +1376,11 @@ func (client *Client) SubscribeEpochs(channel chan types.WebsocketEpochResponse,
 
 // SubscribeLogs subscribes all logs matching a certain filter, in order.
 func (client *Client) SubscribeLogs(channel chan types.SubscriptionLog, filter types.LogFilter) (*rpc.ClientSubscription, error) {
-	return client.Subscribe(client.getContext(), "cfx", channel, "logs", filter)
+	params, err := client.genRPCParams(filter)
+	if err != nil {
+		return nil, err
+	}
+	return client.Subscribe(client.getContext(), "cfx", channel, "logs", params[0])
 }
 
 // SubscribeNewHeadsWitReconn subscribes all new block headers participating in the consensus.
@@ -1368,8 +1400,27 @@ func (client *Client) SubscribeEpochsWithReconn(channel chan types.WebsocketEpoc
 
 // SubscribeLogs subscribes all logs matching a certain filter, in order.
 // It will auto re-subscribe if lost connect.
+//
+// The error of checking the network of addresses is reported by the subscription, and it's checked again when re-subscribing.
 func (client *Client) SubscribeLogsWithReconn(channel chan types.SubscriptionLog, filter types.LogFilter) *rpc.ReconnClientSubscription {
-	return client.SubscribeWithReconn(client.getContext(), "cfx", channel, "logs", filter)
+	if params, err := client.genRPCParams(filter); err == nil {
+		return client.SubscribeWithReconn(client.getContext(), "cfx", channel, "logs", params[0])
+	}
+	return client.SubscribeWithReconn(client.getContext(), "cfx", channel, "logs", uncheckedLogFilter{client, filter})
+}
+
+// uncheckedLogFilter is checked and completed when it's marshalled, which happens in every subscribe request.
+type uncheckedLogFilter struct {
+	client *Client
+	filter types.LogFilter
+}
+
+func (f uncheckedLogFilter) MarshalJSON() ([]byte, error) {
+	params, err := f.client.genRPCParams(f.filter)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(params[0])
 }
 
 // === helper methods ===
@@ -1450,43 +1501,35 @@ func (client *Client) wrappedCallRPC(result interface{}, method string, args ...
 	return client.CallRPC(result, method, fmtedArgs...)
 }
 
+// genRPCParams completes the network of addresses in args. The trailing nil args are omitted to use the default values of
+// node, and the others are kept as null because params are positional. It never changes the addresses of args.
 func (client *Client) genRPCParams(args ...interface{}) ([]interface{}, error) {
-	// fmt.Println("gen rpc params")
-	params := []interface{}{}
-	for i := range args {
-		// fmt.Printf("args %v:%v\n", i, args[i])
-		if !utils.IsNil(args[i]) {
-			// fmt.Printf("args %v:%v is not nil\n", i, args[i])
+	for len(args) > 0 && utils.IsNil(args[len(args)-1]) {
+		args = args[:len(args)-1]
+	}
 
-			networkID, err := client.GetNetworkID()
-			if err != nil {
-				return nil, errors.Wrap(err, "failed to get networkID")
-			}
-
-			if tmp, ok := args[i].(cfxaddress.Address); ok {
-				tmp.CompleteByNetworkID(networkID)
-				args[i] = tmp
-				// fmt.Printf("complete by networkID,%v; after %v\n", client.networkID, args[i])
-			}
-
-			if tmp, ok := args[i].(*cfxaddress.Address); ok {
-				tmp.CompleteByNetworkID(networkID)
-				// fmt.Printf("complete by networkID,%v; after %v\n", client.networkID, args[i])
-			}
-
-			if tmp, ok := args[i].(types.CallRequest); ok {
-				tmp.From.CompleteByNetworkID(networkID)
-				tmp.To.CompleteByNetworkID(networkID)
-				args[i] = tmp
-			}
-
-			if tmp, ok := args[i].(*types.CallRequest); ok {
-				tmp.From.CompleteByNetworkID(networkID)
-				tmp.To.CompleteByNetworkID(networkID)
-			}
-
-			params = append(params, args[i])
+	params := make([]interface{}, 0, len(args))
+	for _, arg := range args {
+		if utils.IsNil(arg) {
+			params = append(params, nil)
+			continue
 		}
+		// the network is not needed, and the provider may only support filters and subscriptions
+		if filter, ok := arg.(types.LogFilter); ok && len(filter.Address) == 0 {
+			params = append(params, arg)
+			continue
+		}
+
+		networkID, err := client.GetNetworkID()
+		if err != nil {
+			return nil, errors.Wrap(err, "failed to get networkID")
+		}
+
+		arg, err = addressutil.CompleteParam(arg, networkID)
+		if err != nil {
+			return nil, err
+		}
+		params = append(params, arg)
 	}
 	return params, nil
 }

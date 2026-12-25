@@ -168,6 +168,10 @@ func (p *PrivatekeyAccountManager) Sign(tx types.UnsignedTransaction, passphrase
 		return 0, nil, nil, errors.New(errMsgFromAddressEmpty)
 	}
 
+	if err := checkSenderNetwork(*tx.From, p.networkID); err != nil {
+		return 0, nil, nil, err
+	}
+
 	hash, err := tx.Hash()
 	if err != nil {
 		return 0, nil, nil, errors.Wrap(err, errMsgCalculateTxHash)

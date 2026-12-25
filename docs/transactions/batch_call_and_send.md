@@ -64,14 +64,17 @@ fmt.Printf("balance0 %v", balance0)
 ### Batch send transaction
 1. New `BulkSender`
 2. `BulkSender.AppendTransaction` to append an unsigned transaction
-3. `BulkSender.SignAndSend` to send requests. The transaction hashes and errors will be returned. All of them are slice with the same length of appended transactions.
-4. `BulkSender.Clear` to clear request cache for new bulk send action.
+3. `BulkSender.PopulateTransactions` to fill the missing fields of transactions, it's optional because `SignAndSend` does it if it's not called.
+   - If it returns error, no transaction is changed. Correct them and populate again.
+   - After it succeeds, no transaction can be appended, and the sender and nonce of transactions can't be changed. Other fields can be changed, such as gas.
+4. `BulkSender.SignAndSend` to send requests. The transaction hashes and errors will be returned. All of them are slice with the same length of appended transactions.
+5. `BulkSender.Clear` to clear request cache for new bulk send action.
 
 ```golang
 bulkSender.
 AppendTransaction(newTx(&froms[0], &tos[0], types.NewBigInt(100))).
 AppendTransaction(newTx(&froms[1], &tos[1], types.NewBigInt(200), types.NewBigInt(3)))
-if err := bulkSender.PopulateTransactions(); err != nil {
+if _, err := bulkSender.PopulateTransactions(types.NONCE_TYPE_AUTO); err != nil {
     // handle error
 }
 
@@ -105,7 +108,7 @@ for i := 1; i <= 2; i++ {
     bulkSender.AppendTransaction(&tx)
 }
 
-if err := bulkSender.PopulateTransactions(); err != nil {
+if _, err := bulkSender.PopulateTransactions(types.NONCE_TYPE_AUTO); err != nil {
     // handle error
 }
 

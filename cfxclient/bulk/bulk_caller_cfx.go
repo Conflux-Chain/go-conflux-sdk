@@ -86,7 +86,7 @@ func (client *BulkCfxCaller) GetCode(address types.Address, epoch ...*types.Epoc
 }
 
 // GetBlockSummaryByHash returns the block summary of specified blockHash
-// If the block is not found, return nil.
+// If the block is not found, the result is an empty value rather than nil, and the error is nil.
 func (client *BulkCfxCaller) GetBlockSummaryByHash(blockHash types.Hash) (*types.BlockSummary, *error) {
 	result := new(types.BlockSummary)
 	err := new(error)
@@ -97,7 +97,7 @@ func (client *BulkCfxCaller) GetBlockSummaryByHash(blockHash types.Hash) (*types
 }
 
 // GetBlockByHash returns the block of specified blockHash
-// If the block is not found, return nil.
+// If the block is not found, the result is an empty value rather than nil, and the error is nil.
 func (client *BulkCfxCaller) GetBlockByHash(blockHash types.Hash) (*types.Block, *error) {
 	result := new(types.Block)
 	err := new(error)
@@ -203,7 +203,7 @@ func (client *BulkCfxCaller) GetLogs(filter types.LogFilter) ([]types.Log, *erro
 }
 
 // GetTransactionByHash returns transaction for the specified txHash.
-// If the transaction is not found, return nil.
+// If the transaction is not found, the result is an empty value rather than nil, and the error is nil.
 func (client *BulkCfxCaller) GetTransactionByHash(txHash types.Hash) (*types.Transaction, *error) {
 	result := new(types.Transaction)
 	err := new(error)
@@ -236,7 +236,7 @@ func (client *BulkCfxCaller) GetBlocksByEpoch(epoch *types.Epoch) ([]types.Hash,
 }
 
 // GetTransactionReceipt returns the receipt of specified transaction hash.
-// If no receipt is found, return nil.
+// If no receipt is found, the result is an empty value rather than nil, and the error is nil.
 func (client *BulkCfxCaller) GetTransactionReceipt(txHash types.Hash) (*types.TransactionReceipt, *error) {
 	result := new(types.TransactionReceipt)
 	err := new(error)

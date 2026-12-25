@@ -27,7 +27,7 @@ func _initClinetForTest() *sdk.Client {
 	return _client
 }
 
-// nil, nil and will err, nil, nil and will err, nil => 0, nil, 1, nil, 2
+// nil, nil and will err, nil, nil and will err, nil => failed, no transaction is changed
 // nil, 3 , nil, nil, nil => 0, 3, 1, 2, 4
 func TestNonceCorrectWhenBulkSendPopulate(t *testing.T) {
 
@@ -47,25 +47,25 @@ func TestNonceCorrectWhenBulkSendPopulate(t *testing.T) {
 	populated, err := bulkSender.PopulateTransactions(types.NONCE_TYPE_NONCE)
 	fmt.Printf("%v\n", utils.PrettyJSON(populated))
 	fmt.Printf("error %+v\n", err)
-	assert.True(t, err != nil)
-	assert.True(t, populated != nil)
-	assert.True(t, populated[0].Nonce.ToInt().Cmp(big.NewInt(0)) == 0)
-	assert.True(t, populated[1].Nonce == nil)
-	assert.True(t, populated[2].Nonce.ToInt().Cmp(big.NewInt(1)) == 0)
-	assert.True(t, populated[3].Nonce == nil)
-	assert.True(t, populated[4].Nonce.ToInt().Cmp(big.NewInt(2)) == 0)
+	estimateErrs, ok := err.(*ErrBulkEstimate)
+	assert.True(t, ok)
+	assert.Len(t, *estimateErrs, 2)
+	assert.Nil(t, populated)
+	for _, tx := range bulkSender.unsignedTxs {
+		assert.Nil(t, tx.Nonce)
+	}
 
 	bulkSender.Clear()
 	bulkSender.
 		AppendTransaction(&types.UnsignedTransaction{types.UnsignedTransactionBase{From: &user}, &user, nil}).
-		AppendTransaction(&types.UnsignedTransaction{types.UnsignedTransactionBase{From: &user, Nonce: types.NewBigInt(3)}, &usdt, nil}).
+		AppendTransaction(&types.UnsignedTransaction{types.UnsignedTransactionBase{From: &user, Nonce: types.NewBigInt(3)}, &user, nil}).
 		AppendTransaction(&types.UnsignedTransaction{types.UnsignedTransactionBase{From: &user}, &user, nil}).
 		AppendTransaction(&types.UnsignedTransaction{types.UnsignedTransactionBase{From: &user}, &user, nil}).
 		AppendTransaction(&types.UnsignedTransaction{types.UnsignedTransactionBase{From: &user}, &user, nil})
 	populated, err = bulkSender.PopulateTransactions(types.NONCE_TYPE_NONCE)
 	fmt.Printf("%v\n", utils.PrettyJSON(populated))
 	fmt.Printf("error %+v\n", err)
-	assert.True(t, err != nil)
+	assert.NoError(t, err)
 	assert.True(t, populated != nil)
 	assert.True(t, populated[0].Nonce.ToInt().Cmp(big.NewInt(0)) == 0)
 	assert.True(t, populated[1].Nonce.ToInt().Cmp(big.NewInt(3)) == 0)

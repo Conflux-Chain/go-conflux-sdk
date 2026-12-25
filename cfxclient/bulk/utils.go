@@ -5,6 +5,7 @@ import (
 	"github.com/Conflux-Chain/go-conflux-sdk/types/cfxaddress"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	rpc "github.com/openweb3/go-rpc-provider"
+	"github.com/pkg/errors"
 )
 
 func get1stEpochIfy(epoch []*types.Epoch) *types.Epoch {
@@ -58,6 +59,9 @@ func CheckIfUser1stTxIsPending(bulkCaller *BulkCaller, user []cfxaddress.Address
 
 	result := make(map[string]bool)
 	for user, v := range senderPendingTxRes {
+		if *v.err != nil {
+			return nil, errors.Wrapf(*v.err, "failed to get pending transactions of %v", user)
+		}
 		if v.res.PendingCount > 0 && v.res.FirstTxStatus != nil {
 			isPending, _ := v.res.FirstTxStatus.IsPending()
 			result[user] = isPending

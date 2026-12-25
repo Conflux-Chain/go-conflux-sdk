@@ -756,9 +756,14 @@ func (ts *TransactionStatus) UnmarshalJSON(data []byte) error {
 		return nil
 	}
 
-	var pendingreason pending
-	if err := utils.JsonUnmarshal(data, &pendingreason); err == nil {
-		ts.pending = pendingreason
+	var object struct {
+		PendingReason *PendingReason `json:"pending"`
+	}
+	if err := utils.JsonUnmarshal(data, &object); err == nil {
+		if object.PendingReason == nil {
+			return errors.Errorf("unknown transaction status %v", string(data))
+		}
+		ts.pending = pending{*object.PendingReason}
 		return nil
 	}
 

@@ -27,6 +27,18 @@ func TestNewDripFromString(t *testing.T) {
 			isOutErr: true,
 		},
 		{
+			in:  "0123",
+			out: NewDrip(big.NewInt(123)),
+		},
+		{
+			in:       "0x10",
+			isOutErr: true,
+		},
+		{
+			in:       "1_000",
+			isOutErr: true,
+		},
+		{
 			in:  "1.1 uCFX",
 			out: NewDrip(big.NewInt(1100000000000)),
 		},
