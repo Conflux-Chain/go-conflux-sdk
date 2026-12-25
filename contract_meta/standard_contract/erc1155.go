@@ -28,6 +28,7 @@ var (
 	_ = common.Big1
 	_ = ethtypes.BloomLookup
 	_ = event.NewSubscription
+	_ = bulk.NewBulkCaller
 )
 
 // ERC1155ABI is the input ABI used to generate the binding from.
@@ -228,7 +229,6 @@ func (_ERC1155 *ERC1155BulkCaller) BalanceOf(bulkcaller bulk.BulkCaller, opts *b
 	if opts == nil {
 		opts = new(bind.CallOpts)
 	}
-	__request := _ERC1155.contract.GenRequest(opts, "balanceOf", account, id)
 
 	out0 := new(*big.Int)
 
@@ -244,6 +244,15 @@ func (_ERC1155 *ERC1155BulkCaller) BalanceOf(bulkcaller bulk.BulkCaller, opts *b
 		*out0 = *abi.ConvertType(out[0], new(*big.Int)).(**big.Int)
 
 		return nil
+	}
+
+	__request, __packErr := _ERC1155.contract.GenRequestWithError(opts, "balanceOf", account, id)
+	if __packErr != nil {
+		// the request is not appended to bulkcaller, so the error will not be overwritten when executing
+		*__err = __packErr
+
+		return out0, __err
+
 	}
 
 	bulkcaller.Customer().ContractCall(__request, opts.EpochNumber, outDecoder, __err)
@@ -291,7 +300,6 @@ func (_ERC1155 *ERC1155BulkCaller) BalanceOfBatch(bulkcaller bulk.BulkCaller, op
 	if opts == nil {
 		opts = new(bind.CallOpts)
 	}
-	__request := _ERC1155.contract.GenRequest(opts, "balanceOfBatch", accounts, ids)
 
 	out0 := new([]*big.Int)
 
@@ -307,6 +315,15 @@ func (_ERC1155 *ERC1155BulkCaller) BalanceOfBatch(bulkcaller bulk.BulkCaller, op
 		*out0 = *abi.ConvertType(out[0], new([]*big.Int)).(*[]*big.Int)
 
 		return nil
+	}
+
+	__request, __packErr := _ERC1155.contract.GenRequestWithError(opts, "balanceOfBatch", accounts, ids)
+	if __packErr != nil {
+		// the request is not appended to bulkcaller, so the error will not be overwritten when executing
+		*__err = __packErr
+
+		return out0, __err
+
 	}
 
 	bulkcaller.Customer().ContractCall(__request, opts.EpochNumber, outDecoder, __err)
@@ -354,7 +371,6 @@ func (_ERC1155 *ERC1155BulkCaller) IsApprovedForAll(bulkcaller bulk.BulkCaller, 
 	if opts == nil {
 		opts = new(bind.CallOpts)
 	}
-	__request := _ERC1155.contract.GenRequest(opts, "isApprovedForAll", account, operator)
 
 	out0 := new(bool)
 
@@ -370,6 +386,15 @@ func (_ERC1155 *ERC1155BulkCaller) IsApprovedForAll(bulkcaller bulk.BulkCaller, 
 		*out0 = *abi.ConvertType(out[0], new(bool)).(*bool)
 
 		return nil
+	}
+
+	__request, __packErr := _ERC1155.contract.GenRequestWithError(opts, "isApprovedForAll", account, operator)
+	if __packErr != nil {
+		// the request is not appended to bulkcaller, so the error will not be overwritten when executing
+		*__err = __packErr
+
+		return out0, __err
+
 	}
 
 	bulkcaller.Customer().ContractCall(__request, opts.EpochNumber, outDecoder, __err)
@@ -417,7 +442,6 @@ func (_ERC1155 *ERC1155BulkCaller) SupportsInterface(bulkcaller bulk.BulkCaller,
 	if opts == nil {
 		opts = new(bind.CallOpts)
 	}
-	__request := _ERC1155.contract.GenRequest(opts, "supportsInterface", interfaceId)
 
 	out0 := new(bool)
 
@@ -433,6 +457,15 @@ func (_ERC1155 *ERC1155BulkCaller) SupportsInterface(bulkcaller bulk.BulkCaller,
 		*out0 = *abi.ConvertType(out[0], new(bool)).(*bool)
 
 		return nil
+	}
+
+	__request, __packErr := _ERC1155.contract.GenRequestWithError(opts, "supportsInterface", interfaceId)
+	if __packErr != nil {
+		// the request is not appended to bulkcaller, so the error will not be overwritten when executing
+		*__err = __packErr
+
+		return out0, __err
+
 	}
 
 	bulkcaller.Customer().ContractCall(__request, opts.EpochNumber, outDecoder, __err)
@@ -464,9 +497,19 @@ func (_ERC1155 *ERC1155Transactor) SafeBatchTransferFrom(opts *bind.TransactOpts
 
 // SafeBatchTransferFrom is a paid mutator transaction binding the contract method 0x2eb2c2d6.
 //
+// Deprecated: the error of packing params is ignored. Use SafeBatchTransferFromWithError instead.
+//
 // Solidity: function safeBatchTransferFrom(address from, address to, uint256[] ids, uint256[] amounts, bytes data) returns()
 func (_ERC1155 *ERC1155BulkTransactor) SafeBatchTransferFrom(opts *bind.TransactOpts, from common.Address, to common.Address, ids []*big.Int, amounts []*big.Int, data []byte) types.UnsignedTransaction {
 	return _ERC1155.contract.GenUnsignedTransaction(opts, "safeBatchTransferFrom", from, to, ids, amounts, data)
+}
+
+// SafeBatchTransferFromWithError is a paid mutator transaction binding the contract method 0x2eb2c2d6.
+// It returns error if failed to pack params.
+//
+// Solidity: function safeBatchTransferFrom(address from, address to, uint256[] ids, uint256[] amounts, bytes data) returns()
+func (_ERC1155 *ERC1155BulkTransactor) SafeBatchTransferFromWithError(opts *bind.TransactOpts, from common.Address, to common.Address, ids []*big.Int, amounts []*big.Int, data []byte) (types.UnsignedTransaction, error) {
+	return _ERC1155.contract.GenUnsignedTransactionWithError(opts, "safeBatchTransferFrom", from, to, ids, amounts, data)
 }
 
 // SafeBatchTransferFrom is a paid mutator transaction binding the contract method 0x2eb2c2d6.
@@ -492,9 +535,19 @@ func (_ERC1155 *ERC1155Transactor) SafeTransferFrom(opts *bind.TransactOpts, fro
 
 // SafeTransferFrom is a paid mutator transaction binding the contract method 0xf242432a.
 //
+// Deprecated: the error of packing params is ignored. Use SafeTransferFromWithError instead.
+//
 // Solidity: function safeTransferFrom(address from, address to, uint256 id, uint256 amount, bytes data) returns()
 func (_ERC1155 *ERC1155BulkTransactor) SafeTransferFrom(opts *bind.TransactOpts, from common.Address, to common.Address, id *big.Int, amount *big.Int, data []byte) types.UnsignedTransaction {
 	return _ERC1155.contract.GenUnsignedTransaction(opts, "safeTransferFrom", from, to, id, amount, data)
+}
+
+// SafeTransferFromWithError is a paid mutator transaction binding the contract method 0xf242432a.
+// It returns error if failed to pack params.
+//
+// Solidity: function safeTransferFrom(address from, address to, uint256 id, uint256 amount, bytes data) returns()
+func (_ERC1155 *ERC1155BulkTransactor) SafeTransferFromWithError(opts *bind.TransactOpts, from common.Address, to common.Address, id *big.Int, amount *big.Int, data []byte) (types.UnsignedTransaction, error) {
+	return _ERC1155.contract.GenUnsignedTransactionWithError(opts, "safeTransferFrom", from, to, id, amount, data)
 }
 
 // SafeTransferFrom is a paid mutator transaction binding the contract method 0xf242432a.
@@ -520,9 +573,19 @@ func (_ERC1155 *ERC1155Transactor) SetApprovalForAll(opts *bind.TransactOpts, op
 
 // SetApprovalForAll is a paid mutator transaction binding the contract method 0xa22cb465.
 //
+// Deprecated: the error of packing params is ignored. Use SetApprovalForAllWithError instead.
+//
 // Solidity: function setApprovalForAll(address operator, bool approved) returns()
 func (_ERC1155 *ERC1155BulkTransactor) SetApprovalForAll(opts *bind.TransactOpts, operator common.Address, approved bool) types.UnsignedTransaction {
 	return _ERC1155.contract.GenUnsignedTransaction(opts, "setApprovalForAll", operator, approved)
+}
+
+// SetApprovalForAllWithError is a paid mutator transaction binding the contract method 0xa22cb465.
+// It returns error if failed to pack params.
+//
+// Solidity: function setApprovalForAll(address operator, bool approved) returns()
+func (_ERC1155 *ERC1155BulkTransactor) SetApprovalForAllWithError(opts *bind.TransactOpts, operator common.Address, approved bool) (types.UnsignedTransaction, error) {
+	return _ERC1155.contract.GenUnsignedTransactionWithError(opts, "setApprovalForAll", operator, approved)
 }
 
 // SetApprovalForAll is a paid mutator transaction binding the contract method 0xa22cb465.

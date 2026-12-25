@@ -18,14 +18,14 @@ func NewDrip(value *big.Int) *Drip {
 }
 
 // NewDripFromString create Drip from string, prettyValue could be one part or two parts,
-// if one part like "12345" that equals to "12345 Drip", if two parts like "1.2 CFX", the second part is unit
+// if one part like "12345" that equals to "12345 Drip" and it must be decimal, if two parts like "1.2 CFX", the second part is unit
 // 		NewDripFromString("12345") => 12345 Drip
 // 		NewDripFromString("1.2 CFX") => 1.2 CFX
 func NewDripFromString(prettyValue string) (*Drip, error) {
 	parts := strings.Split(prettyValue, " ")
 
 	if len(parts) == 1 {
-		val, ok := new(big.Int).SetString(parts[0], 0)
+		val, ok := new(big.Int).SetString(parts[0], 10)
 		if !ok {
 			return nil, errors.New("invalid value")
 		}
@@ -58,7 +58,7 @@ func NewDripFromString(prettyValue string) (*Drip, error) {
 func (d *Drip) ParseFrom(value decimal.Decimal, unit UnitType) error {
 	r, err := parseUnits(value, unit)
 	if err != nil {
-		return nil
+		return err
 	}
 	*d = Drip{r}
 	return nil

@@ -2,6 +2,7 @@ package types
 
 import (
 	"encoding/hex"
+	"encoding/json"
 	"github.com/Conflux-Chain/go-conflux-sdk/utils"
 	"reflect"
 	"testing"
@@ -218,5 +219,14 @@ func testJsonUnmarshalTransactionStatus(t *testing.T, originTxStatusJson []byte,
 func fatalIfErr(t *testing.T, err error) {
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestJsonUnmarshalUnknownTransactionStatus(t *testing.T) {
+	for _, data := range []string{`{"dispatchFailed":"unknown"}`, `{}`, `{"pending":null}`, `1`} {
+		var status TransactionStatus
+		if err := json.Unmarshal([]byte(data), &status); err == nil {
+			t.Errorf("expect error for transaction status %v", data)
+		}
 	}
 }

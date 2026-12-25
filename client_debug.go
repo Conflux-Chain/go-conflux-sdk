@@ -17,7 +17,7 @@ func NewRpcDebugClient(core *Client) RpcDebugClient {
 
 // TxpoolGetAccountTransactions returns account ready + deferred transactions
 func (c *RpcDebugClient) TxpoolGetAccountTransactions(address types.Address) (val []types.Transaction, err error) {
-	err = c.core.CallRPC(&val, "txpool_accountTransactions", address)
+	err = c.core.wrappedCallRPC(&val, "txpool_accountTransactions", address)
 	return
 }
 

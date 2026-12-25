@@ -6,6 +6,7 @@ package utils
 
 import (
 	"encoding/hex"
+	"strings"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
@@ -41,26 +42,37 @@ func PublicKeyToCommonAddress(publicKey string) (common.Address, error) {
 	return addr, nil
 }
 
-// PrivateKeyToPublicKey calculates public key from private key
+// PrivateKeyToPublicKey calculates public key from private key, and panics if the private key is invalid.
+//
+// Deprecated: use PrivateKeyToPublicKeyWithError instead.
 func PrivateKeyToPublicKey(privateKey string) string {
+	pubKey, err := PrivateKeyToPublicKeyWithError(privateKey)
+	if err != nil {
+		panic(err)
+	}
+	return pubKey
+}
+
+// PrivateKeyToPublicKeyWithError calculates public key from private key, and returns error if the private key is invalid.
+func PrivateKeyToPublicKeyWithError(privateKey string) (string, error) {
 	if Has0xPrefix(privateKey) {
 		privateKey = privateKey[2:]
 	}
 
 	key, err := crypto.HexToECDSA(privateKey)
 	if err != nil {
-		panic(err)
+		return "", errors.Wrap(err, "invalid private key")
 	}
 
 	pubKeyBytes := crypto.FromECDSAPub(&key.PublicKey)
 	pubKey := hexutil.Encode(pubKeyBytes[1:])
 
-	return pubKey
+	return pubKey, nil
 }
 
 // Keccak256 hashes hex string by keccak256 and returns it's hash value
 func Keccak256(hexStr string) (string, error) {
-	if hexStr[0:2] != "0x" {
+	if !strings.HasPrefix(hexStr, "0x") {
 		return "", errors.New("input must start with 0x")
 	}
 

@@ -26,6 +26,7 @@ import (
 	"fmt"
 	"go/format"
 	"regexp"
+	"sort"
 	"strings"
 	"text/template"
 	"unicode"
@@ -129,6 +130,13 @@ func Bind(types []string, abis []string, bytecodes []string, fsigs []map[string]
 				transacts[original.Name] = &tmplMethod{Original: original, Normalized: normalized, Structured: structured(original.Outputs)}
 			}
 		}
+		// Name the bulk transactor methods which return error, and avoid conflicts with the contract methods
+		for _, method := range transacts {
+			method.WithErrorName = method.Normalized.Name + "WithError"
+			for i := 0; transactIdentifiers[method.WithErrorName]; i++ {
+				method.WithErrorName = fmt.Sprintf("%sWithError%d", method.Normalized.Name, i)
+			}
+		}
 		for _, original := range evmABI.Events {
 			// Skip anonymous events as they don't support explicit filtering
 			if original.Anonymous {
@@ -180,7 +188,6 @@ func Bind(types []string, abis []string, bytecodes []string, fsigs []map[string]
 			Fallback:    fallback,
 			Receive:     receive,
 			Events:      events,
-			Libraries:   make(map[string]string),
 		}
 		// Function 4-byte signatures are stored in the same sequence
 		// as types, if available.
@@ -188,18 +195,22 @@ func Bind(types []string, abis []string, bytecodes []string, fsigs []map[string]
 			contracts[types[i]].FuncSigs = fsigs[i]
 		}
 		// Parse library references.
+		var libraries []*tmplLibrary
 		for pattern, name := range libs {
 			matched, err := regexp.Match("__\\$"+pattern+"\\$__", []byte(contracts[types[i]].InputBin))
 			if err != nil {
 				log.Error("Could not search for pattern", "pattern", pattern, "contract", contracts[types[i]], "err", err)
 			}
 			if matched {
-				contracts[types[i]].Libraries[pattern] = name
+				libraries = append(libraries, &tmplLibrary{Pattern: pattern, Name: name})
 				// keep track that this type is a library
 				if _, ok := isLib[name]; !ok {
 					isLib[name] = struct{}{}
 				}
 			}
+		}
+		if contracts[types[i]].Libraries, err = nameLibraries(libraries, evmABI.Constructor.Inputs); err != nil {
+			return "", fmt.Errorf("failed to bind contract %v: %v", types[i], err)
 		}
 	}
 	// Check if that type has already been identified as a library
@@ -237,6 +248,32 @@ func Bind(types []string, abis []string, bytecodes []string, fsigs []map[string]
 	}
 	// For all others just return as is for now
 	return buffer.String(), nil
+}
+
+// nameLibraries sorts the libraries by name and names the params of their addresses in the deploy function. The pattern
+// can't decide the order because it depends on the source path of the library, otherwise the params, which have the same
+// type, are swapped silently after moving a source file. So the libraries with the same name are rejected.
+func nameLibraries(libraries []*tmplLibrary, constructorInputs abi.Arguments) ([]*tmplLibrary, error) {
+	sort.Slice(libraries, func(i, j int) bool { return libraries[i].Name < libraries[j].Name })
+	for i := 1; i < len(libraries); i++ {
+		if libraries[i].Name == libraries[i-1].Name {
+			return nil, fmt.Errorf("it depends on different libraries with the same name %v, please rename one of them", libraries[i].Name)
+		}
+	}
+
+	used := make(map[string]bool)
+	for _, input := range constructorInputs {
+		used[input.Name] = true
+	}
+	for _, library := range libraries {
+		name := decapitalise(library.Name) + "Addr"
+		library.Param = name
+		for i := 0; used[library.Param]; i++ {
+			library.Param = fmt.Sprintf("%s%d", name, i)
+		}
+		used[library.Param] = true
+	}
+	return libraries, nil
 }
 
 // bindType is a set of type binders that convert Solidity types to some supported

@@ -15,7 +15,7 @@ func NewRpcFilterClient(core *Client) RpcFilterClient {
 }
 
 func (c *RpcFilterClient) NewFilter(logFilter types.LogFilter) (filterId *rpc.ID, err error) {
-	err = c.core.CallRPC(&filterId, "cfx_newFilter", logFilter)
+	err = c.core.wrappedCallRPC(&filterId, "cfx_newFilter", logFilter)
 	return
 }
 

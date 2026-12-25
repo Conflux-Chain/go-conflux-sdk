@@ -67,7 +67,7 @@ func (p *PrivatekeyAccountManager) Export(address types.Address, passphrase stri
 		return "", sdkErrors.NewAccountNotFoundError(address)
 	}
 
-	keystr := hex.EncodeToString(crypto.FromECDSA(p.accountsMap[address.String()]))
+	keystr := hex.EncodeToString(crypto.FromECDSA(p.accountsMap[address.GetHexAddress()]))
 	return "0x" + keystr, nil
 }
 
@@ -166,6 +166,10 @@ func (p *PrivatekeyAccountManager) Sign(tx types.UnsignedTransaction, passphrase
 
 	if tx.From == nil {
 		return 0, nil, nil, errors.New(errMsgFromAddressEmpty)
+	}
+
+	if err := checkSenderNetwork(*tx.From, p.networkID); err != nil {
+		return 0, nil, nil, err
 	}
 
 	hash, err := tx.Hash()

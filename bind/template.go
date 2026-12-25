@@ -40,8 +40,15 @@ type tmplContract struct {
 	Fallback    *tmplMethod            // Additional special fallback function
 	Receive     *tmplMethod            // Additional special receive function
 	Events      map[string]*tmplEvent  // Contract events accessors
-	Libraries   map[string]string      // Same as tmplData, but filtered to only keep what the contract needs
+	Libraries   []*tmplLibrary         // Libraries which the contract depends on, sorted by name
 	Library     bool                   // Indicator whether the contract is a library
+}
+
+// tmplLibrary is a library which a contract depends on.
+type tmplLibrary struct {
+	Pattern string // Link pattern in the bytecode
+	Name    string // Type name of the library
+	Param   string // Name of the deploy function param for the library address, unique among the params
 }
 
 // tmplMethod is a wrapper around an abi.Method that contains a few preprocessed
@@ -50,6 +57,10 @@ type tmplMethod struct {
 	Original   abi.Method // Original method as parsed by the abi package
 	Normalized abi.Method // Normalized version of the parsed method (capitalized names, non-anonymous args/returns)
 	Structured bool       // Whether the returns should be accumulated into a struct
+
+	// WithErrorName is the name of the bulk transactor method which returns the error of packing params.
+	// It's only available for transact methods.
+	WithErrorName string
 }
 
 // tmplEvent is a wrapper around an abi.Event that contains a few preprocessed
@@ -114,6 +125,7 @@ var (
 	_ = common.Big1
 	_ = ethtypes.BloomLookup
 	_ = event.NewSubscription
+	_ = bulk.NewBulkCaller
 )
 
 {{$structs := .Structs}}
@@ -142,16 +154,28 @@ var (
 		var {{.Type}}Bin = "0x{{.InputBin}}"
 
 		// Deploy{{.Type}} deploys a new Conflux contract, binding an instance of {{.Type}} to it.
-		func Deploy{{.Type}}(auth *bind.TransactOpts, backend bind.ContractBackend {{range .Constructor.Inputs}}, {{.Name}} {{bindtype .Type $structs}}{{end}}) (*types.UnsignedTransaction, *types.Hash, *{{.Type}}, error) {
+		{{- if .Libraries}}
+		// The libraries it depends on must be deployed first, and their addresses are used to link the bytecode.
+		{{- end}}
+		func Deploy{{.Type}}(auth *bind.TransactOpts, backend bind.ContractBackend {{range .Libraries}}, {{.Param}} types.Address{{end}} {{range .Constructor.Inputs}}, {{.Name}} {{bindtype .Type $structs}}{{end}}) (*types.UnsignedTransaction, *types.Hash, *{{.Type}}, error) {
 		  parsed, err := abi.JSON(strings.NewReader({{.Type}}ABI))
 		  if err != nil {
 		    return nil, nil, nil, err
 		  }
-		  {{range $pattern, $name := .Libraries}}
-			{{decapitalise $name}}Addr, _, _, _ := Deploy{{capitalise $name}}(auth, backend)
-			{{$contract.Type}}Bin = strings.Replace({{$contract.Type}}Bin, "__${{$pattern}}$__", {{decapitalise $name}}Addr.String()[2:], -1)
+		  {{if .Libraries}}
+		  __linkedBin := {{.Type}}Bin
+		  {{range .Libraries}}
+		  __linkedBin, err = bind.LinkLibrary(__linkedBin, "{{.Pattern}}", {{.Param}})
+		  if err != nil {
+		    return nil, nil, nil, err
+		  }
 		  {{end}}
-		  tx, hash, contract, err := bind.DeployContract(auth, parsed, common.FromHex({{.Type}}Bin), backend {{range .Constructor.Inputs}}, {{.Name}}{{end}})
+		  {{end}}
+		  __bytecode, err := bind.DecodeBytecode({{if .Libraries}}__linkedBin{{else}}{{.Type}}Bin{{end}})
+		  if err != nil {
+		    return nil, nil, nil, err
+		  }
+		  tx, hash, contract, err := bind.DeployContract(auth, parsed, __bytecode, backend {{range .Constructor.Inputs}}, {{.Name}}{{end}})
 		  if err != nil {
 		    return nil, nil, nil, err
 		  }
@@ -366,8 +390,6 @@ var (
 			if opts == nil {
 				opts = new(bind.CallOpts)
 			}
-			__request := _{{$contract.Type}}.contract.GenRequest(opts, "{{.Original.Name}}" {{range .Normalized.Inputs}}, {{.Name}}{{end}})
-
 			{{if .Structured}}
 			outstruct := new(struct{ {{range .Normalized.Outputs}} {{.Name}} {{bindtype .Type $structs}}; {{end}} })
 			{{else}}
@@ -393,6 +415,17 @@ var (
 				return nil
 			}
 			
+
+			__request, __packErr := _{{$contract.Type}}.contract.GenRequestWithError(opts, "{{.Original.Name}}" {{range .Normalized.Inputs}}, {{.Name}}{{end}})
+			if __packErr != nil {
+				// the request is not appended to bulkcaller, so the error will not be overwritten when executing
+				*__err = __packErr
+				{{if .Structured}}
+				return outstruct, __err
+				{{else}}
+				return {{range $i, $t := .Normalized.Outputs}} out{{$i}},{{end}} __err
+				{{end}}
+			}
 
 			bulkcaller.Customer().ContractCall(__request, opts.EpochNumber, outDecoder, __err)
 			{{if .Structured}}
@@ -431,9 +464,19 @@ var (
 
 		// {{.Normalized.Name}} is a paid mutator transaction binding the contract method 0x{{printf "%x" .Original.ID}}.
 		//
+		// Deprecated: the error of packing params is ignored. Use {{.WithErrorName}} instead.
+		//
 		// Solidity: {{.Original.String}}
 		func (_{{$contract.Type}} *{{$contract.Type}}BulkTransactor) {{.Normalized.Name}}(opts *bind.TransactOpts {{range .Normalized.Inputs}}, {{.Name}} {{bindtype .Type $structs}} {{end}}) types.UnsignedTransaction {
 			return _{{$contract.Type}}.contract.GenUnsignedTransaction(opts, "{{.Original.Name}}" {{range .Normalized.Inputs}}, {{.Name}}{{end}})
+		}
+
+		// {{.WithErrorName}} is a paid mutator transaction binding the contract method 0x{{printf "%x" .Original.ID}}.
+		// It returns error if failed to pack params.
+		//
+		// Solidity: {{.Original.String}}
+		func (_{{$contract.Type}} *{{$contract.Type}}BulkTransactor) {{.WithErrorName}}(opts *bind.TransactOpts {{range .Normalized.Inputs}}, {{.Name}} {{bindtype .Type $structs}} {{end}}) (types.UnsignedTransaction, error) {
+			return _{{$contract.Type}}.contract.GenUnsignedTransactionWithError(opts, "{{.Original.Name}}" {{range .Normalized.Inputs}}, {{.Name}}{{end}})
 		}
 
 		// {{.Normalized.Name}} is a paid mutator transaction binding the contract method 0x{{printf "%x" .Original.ID}}.

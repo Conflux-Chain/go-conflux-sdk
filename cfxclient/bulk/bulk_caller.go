@@ -113,6 +113,10 @@ func (b *BulkCaller) Execute() error {
 func (b *BulkCaller) Clear() {
 	*b.BulkCallerCore.batchElems = (*b.BulkCallerCore.batchElems)[:0]
 	*b.BulkCallerCore.errors = (*b.BulkCallerCore.errors)[:0]
+	// outHandlers is shared with BulkCustomCaller, so clear it in place
+	for i := range b.outHandlers {
+		delete(b.outHandlers, i)
+	}
 }
 
 func batchCall(caller sdk.ClientOperator,

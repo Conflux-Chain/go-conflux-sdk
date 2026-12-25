@@ -1,6 +1,7 @@
 package postypes
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"math/big"
 
@@ -116,6 +117,16 @@ func (info *LedgerInfoWithSignatures) AggregatedPublicKey(committee Committee) (
 		cur, err := g1.FromBytes(publicKey)
 		if err != nil {
 			return nil, errors.WithMessage(err, "Failed to decode public key to G1 point")
+		}
+
+		// The uncompressed public keys are not covered by the signatures of ledger info,
+		// so they must be consistent with the signed ones in the epoch state.
+		validator, ok := committee.state.Verifier.AddressToValidatorInfo[account]
+		if !ok {
+			return nil, errors.Errorf("PoS account %v not found in epoch state", account)
+		}
+		if !bytes.Equal(g1.ToCompressed(cur), validator.PublicKey) {
+			return nil, errors.Errorf("Public key of PoS account %v mismatch with the one in epoch state", account)
 		}
 
 		g1.Add(acc, acc, cur)
