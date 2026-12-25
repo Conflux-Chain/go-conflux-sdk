@@ -26,8 +26,9 @@ type BulkSender struct {
 	previousNonces map[*types.UnsignedTransaction]*hexutil.Big
 }
 
-// generatedNonce is used to check if the nonce of transaction is changed by user after generated.
+// generatedNonce is used to check if the nonce or sender of transaction is changed by user after generated.
 type generatedNonce struct {
+	sender  string // the nonce key of sender
 	pointer *hexutil.Big
 	value   *big.Int
 }
@@ -85,7 +86,7 @@ func (b *BulkSender) PopulateTransactions(nonceSource types.NonceType) ([]*types
 			if b.generatedNonces == nil {
 				b.generatedNonces = make(map[*types.UnsignedTransaction]generatedNonce)
 			}
-			b.generatedNonces[utx] = generatedNonce{nonce, new(big.Int).Set(nonce.ToInt())}
+			b.generatedNonces[utx] = generatedNonce{nonceKey(txs[i].From), nonce, new(big.Int).Set(nonce.ToInt())}
 		}
 		*utx = *txs[i]
 	}
@@ -106,7 +107,8 @@ func (b *BulkSender) isNonceGenerated(utx *types.UnsignedTransaction) bool {
 }
 
 // sendersToGenerateNonces returns the senders who have transactions without nonce, or of which the generated nonce is also
-// used by another transaction. The txs are the transactions in queue or their copies.
+// used by another transaction. If the sender of transaction is changed after its nonce is generated, both the original one
+// and the current one are returned. The txs are the transactions in queue or their copies.
 func (b *BulkSender) sendersToGenerateNonces(txs []*types.UnsignedTransaction) map[string]bool {
 	senders := make(map[string]bool)
 	owners := make(map[string]*types.UnsignedTransaction)
@@ -114,6 +116,10 @@ func (b *BulkSender) sendersToGenerateNonces(txs []*types.UnsignedTransaction) m
 		user := nonceKey(txs[i].From)
 		if txs[i].Nonce == nil {
 			senders[user] = true
+			continue
+		}
+		if b.isNonceGenerated(utx) && b.generatedNonces[utx].sender != user {
+			senders[b.generatedNonces[utx].sender], senders[user] = true, true
 			continue
 		}
 		key := user + txs[i].Nonce.String()
@@ -129,14 +135,19 @@ func (b *BulkSender) sendersToGenerateNonces(txs []*types.UnsignedTransaction) m
 }
 
 // resetGeneratedNonces removes all generated nonces of the senders who need to generate nonces from the copies of
-// transactions in queue, and returns the removed ones. If only some of them are generated again, the order of execution may
+// transactions in queue, and returns the removed ones except the ones generated for another sender. If only some of them are generated again, the order of execution may
 // be different from the queue.
 func (b *BulkSender) resetGeneratedNonces(txs []*types.UnsignedTransaction) map[*types.UnsignedTransaction]*hexutil.Big {
 	senders := b.sendersToGenerateNonces(txs)
 	removed := make(map[*types.UnsignedTransaction]*hexutil.Big)
 	for i, utx := range b.unsignedTxs {
-		if senders[nonceKey(txs[i].From)] && b.isNonceGenerated(utx) {
-			txs[i].Nonce, removed[txs[i]] = nil, utx.Nonce
+		user := nonceKey(txs[i].From)
+		if !senders[user] || !b.isNonceGenerated(utx) {
+			continue
+		}
+		txs[i].Nonce = nil
+		if b.generatedNonces[utx].sender == user {
+			removed[txs[i]] = utx.Nonce
 		}
 	}
 	return removed

@@ -494,6 +494,70 @@ func TestBulkSenderGeneratesNoncesAgain(t *testing.T) {
 	}
 }
 
+// The nonce generated for the original sender can't be used by the new one.
+func TestBulkSenderGeneratesNoncesAgainWhenSenderChanged(t *testing.T) {
+	am := sdk.NewPrivatekeyAccountManager([]string{"0x0101010101010101010101010101010101010101010101010101010101010101",
+		"0x0202020202020202020202020202020202020202020202020202020202020202"}, 1)
+	a, b := am.List()[0], am.List()[1]
+
+	node := mockrpc.New(t, 1, 1)
+	nonces := map[string]string{a.String(): "0xa", b.String(): "0x2"}
+	for _, method := range []string{"cfx_getNextNonce", "txpool_nextNonce"} {
+		node.Handle(method, func(params []json.RawMessage) (interface{}, error) {
+			var address string
+			err := json.Unmarshal(params[0], &address)
+			return nonces[address], err
+		})
+	}
+	sent := make(map[string][]uint64)
+	node.Handle("cfx_sendRawTransaction", func(params []json.RawMessage) (interface{}, error) {
+		var raw hexutil.Bytes
+		if err := json.Unmarshal(params[0], &raw); err != nil {
+			return nil, err
+		}
+		tx := types.SignedTransaction{}
+		if err := tx.Decode(raw, 1); err != nil {
+			return nil, err
+		}
+		sender, err := tx.Sender(1)
+		sent[sender.String()] = append(sent[sender.String()], tx.UnsignedTransaction.Nonce.ToInt().Uint64())
+		return "0x1111111111111111111111111111111111111111111111111111111111111111", err
+	})
+	client := sdk.MustNewClient(node.URL)
+	client.SetAccountManager(am)
+
+	for name, c := range map[string]struct {
+		change  func(txs []*types.UnsignedTransaction)
+		expectA []uint64
+		expectB []uint64
+	}{
+		"sender":           {func(txs []*types.UnsignedTransaction) { txs[1].From = &b }, []uint64{10, 11}, []uint64{2, 3}},
+		"all senders":      {func(txs []*types.UnsignedTransaction) { txs[0].From, txs[1].From, txs[2].From = &b, &b, &b }, nil, []uint64{2, 3, 4, 5}},
+		"sender and nonce": {func(txs []*types.UnsignedTransaction) { txs[1].From, txs[1].Nonce = &b, types.NewBigInt(9) }, []uint64{10, 12}, []uint64{9, 2}},
+	} {
+		sent = make(map[string][]uint64)
+		sender := bulk.NewBulkSender(*client)
+		var txs []*types.UnsignedTransaction
+		for _, from := range []types.Address{a, a, a, b} {
+			from := from
+			tx := &types.UnsignedTransaction{To: &contractAddress}
+			tx.From, tx.Gas, tx.StorageLimit = &from, types.NewBigInt(21000), types.NewUint64(0)
+			txs = append(txs, tx)
+			sender.AppendTransaction(tx)
+		}
+		_, err := sender.PopulateTransactions(types.NONCE_TYPE_NONCE)
+		assert.NoError(t, err)
+		assert.True(t, sender.IsPopulated())
+
+		c.change(txs)
+		_, _, err = sender.SignAndSend()
+		assert.NoError(t, err)
+		assert.True(t, sender.IsPopulated())
+		assert.Equal(t, c.expectA, sent[a.String()], name)
+		assert.Equal(t, c.expectB, sent[b.String()], name)
+	}
+}
+
 func newUint64(value uint64) *uint64 {
 	return &value
 }
