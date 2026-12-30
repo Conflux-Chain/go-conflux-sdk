@@ -2,7 +2,6 @@ package internalcontract
 
 import (
 	"math/big"
-	"sync"
 
 	sdk "github.com/Conflux-Chain/go-conflux-sdk"
 	"github.com/Conflux-Chain/go-conflux-sdk/types"
@@ -15,33 +14,17 @@ type Staking struct {
 	sdk.Contract
 }
 
-var stakingMap sync.Map
-var stakingMu sync.Mutex
-
 // NewStaking gets the Staking contract object
 func NewStaking(client sdk.ClientOperator) (s Staking, err error) {
-	netId, err := client.GetNetworkID()
+	address, err := getStakingAddress(client)
 	if err != nil {
-		return Staking{}, err
+		return s, errors.Wrap(err, "failed to get stake address")
 	}
-	val, ok := stakingMap.Load(netId)
-	if !ok {
-		stakingMu.Lock()
-		defer stakingMu.Unlock()
-		abi := getStakingAbi()
-		address, e := getStakingAddress(client)
-		if e != nil {
-			return s, errors.Wrap(e, "failed to get stake address")
-		}
-		contract, e := sdk.NewContract([]byte(abi), client, &address)
-		if e != nil {
-			return s, errors.Wrap(e, "failed to new staking contract")
-		}
-
-		val = Staking{Contract: *contract}
-		stakingMap.Store(netId, val)
+	contract, err := sdk.NewContract([]byte(getStakingAbi()), client, &address)
+	if err != nil {
+		return s, errors.Wrap(err, "failed to new staking contract")
 	}
-	return val.(Staking), nil
+	return Staking{Contract: *contract}, nil
 }
 
 // GetStakingBalance returns user's staking balance

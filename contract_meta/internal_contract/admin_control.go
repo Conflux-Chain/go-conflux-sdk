@@ -1,8 +1,6 @@
 package internalcontract
 
 import (
-	"sync"
-
 	sdk "github.com/Conflux-Chain/go-conflux-sdk"
 	"github.com/Conflux-Chain/go-conflux-sdk/types"
 	"github.com/Conflux-Chain/go-conflux-sdk/types/cfxaddress"
@@ -16,33 +14,17 @@ type AdminControl struct {
 	sdk.Contract
 }
 
-var adminControlMap sync.Map
-var adminControlMu sync.Mutex
-
 // NewAdminControl gets the AdminControl contract object
 func NewAdminControl(client sdk.ClientOperator) (ac AdminControl, err error) {
-	netId, err := client.GetNetworkID()
+	address, err := getAdminControlAddress(client)
 	if err != nil {
-		return AdminControl{}, err
+		return ac, errors.Wrap(err, "failed to get admin control contract address")
 	}
-	val, ok := adminControlMap.Load(netId)
-	if !ok {
-		adminControlMu.Lock()
-		defer adminControlMu.Unlock()
-		abi := getAdminControlAbi()
-		address, e := getAdminControlAddress(client)
-		if e != nil {
-			return ac, errors.Wrap(e, "failed to get admin control contract address")
-		}
-		contract, e := sdk.NewContract([]byte(abi), client, &address)
-		if e != nil {
-			return ac, errors.Wrap(e, "failed to new admin control contract")
-		}
-
-		val = AdminControl{Contract: *contract}
-		adminControlMap.Store(netId, val)
+	contract, err := sdk.NewContract([]byte(getAdminControlAbi()), client, &address)
+	if err != nil {
+		return ac, errors.Wrap(err, "failed to new admin control contract")
 	}
-	return val.(AdminControl), nil
+	return AdminControl{Contract: *contract}, nil
 }
 
 // Destroy destroies contract `contractAddr`.

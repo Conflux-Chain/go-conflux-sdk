@@ -2,7 +2,6 @@ package internalcontract
 
 import (
 	"math/big"
-	"sync"
 
 	sdk "github.com/Conflux-Chain/go-conflux-sdk"
 	"github.com/Conflux-Chain/go-conflux-sdk/types"
@@ -16,33 +15,17 @@ type Sponsor struct {
 	sdk.Contract
 }
 
-var sponsorMap sync.Map
-var sponsorMu sync.Mutex
-
 // NewSponsor gets the SponsorWhitelistControl contract object
 func NewSponsor(client sdk.ClientOperator) (s Sponsor, err error) {
-	netId, err := client.GetNetworkID()
+	address, err := getSponsorHexAddress(client)
 	if err != nil {
-		return Sponsor{}, err
+		return s, errors.Wrap(err, "failed to get sponsor contract address")
 	}
-	val, ok := sponsorMap.Load(netId)
-	if !ok {
-		sponsorMu.Lock()
-		defer sponsorMu.Unlock()
-		abi := getSponsorAbi()
-		address, e := getSponsorHexAddress(client)
-		if e != nil {
-			return s, errors.Wrap(e, "failed to get sponsor contract address")
-		}
-		contract, e := sdk.NewContract([]byte(abi), client, &address)
-		if e != nil {
-			return s, errors.Wrap(e, "failed to new sponsor contract")
-		}
-
-		val = Sponsor{Contract: *contract}
-		sponsorMap.Store(netId, val)
+	contract, err := sdk.NewContract([]byte(getSponsorAbi()), client, &address)
+	if err != nil {
+		return s, errors.Wrap(err, "failed to new sponsor contract")
 	}
-	return val.(Sponsor), nil
+	return Sponsor{Contract: *contract}, nil
 }
 
 // GetSponsorForGas gets gas sponsor address of specific contract
