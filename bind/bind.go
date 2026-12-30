@@ -99,6 +99,9 @@ func Bind(types []string, abis []string, bytecodes []string, fsigs []map[string]
 			// Normalize the method for capital cases and non-anonymous inputs/outputs
 			normalized := original
 			normalizedName := methodNormalizer[lang](alias(aliases, original.Name))
+			if err := checkIdentifier(normalizedName); err != nil {
+				return "", fmt.Errorf("invalid name of %q in contract %v: %v, use --alias for renaming", original.Name, types[i], err)
+			}
 			// Ensure there is no duplicated identifier
 			var identifiers = callIdentifiers
 			if !original.IsConstant() {
@@ -153,6 +156,9 @@ func Bind(types []string, abis []string, bytecodes []string, fsigs []map[string]
 
 			// Ensure there is no duplicated identifier
 			normalizedName := methodNormalizer[lang](alias(aliases, original.Name))
+			if err := checkIdentifier(normalizedName); err != nil {
+				return "", fmt.Errorf("invalid name of %q in contract %v: %v, use --alias for renaming", original.Name, types[i], err)
+			}
 			if eventIdentifiers[normalizedName] {
 				return "", fmt.Errorf("duplicated identifier \"%s\"(normalized \"%s\"), use --alias for renaming", original.Name, normalizedName)
 			}
@@ -262,9 +268,10 @@ func Bind(types []string, abis []string, bytecodes []string, fsigs []map[string]
 }
 
 var (
-	identifierRegex = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*$`)
-	basicTypeRegex  = regexp.MustCompile(`^[a-z]+[0-9]*$`)
-	arraySizeRegex  = regexp.MustCompile(`^\[[0-9]*\]$`)
+	identifierRegex    = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*$`)
+	abiIdentifierRegex = regexp.MustCompile(`^[a-zA-Z_$][a-zA-Z0-9_$]*$`)
+	basicTypeRegex     = regexp.MustCompile(`^[a-z]+[0-9]*$`)
+	arraySizeRegex     = regexp.MustCompile(`^\[[0-9]*\]$`)
 )
 
 // checkIdentifier returns error if the name can't be used as an identifier in the generated code.
@@ -275,12 +282,21 @@ func checkIdentifier(name string) error {
 	return nil
 }
 
+// checkABIIdentifier returns error if the name is not a valid identifier in solidity. It may contain "$", which is invalid
+// in the generated code, but it's not always used there, for example a method can be renamed by alias.
+func checkABIIdentifier(name string) error {
+	if !abiIdentifierRegex.MatchString(name) {
+		return fmt.Errorf("%q is not a valid identifier", name)
+	}
+	return nil
+}
+
 // checkABI returns error if any name, type or state mutability which is written to the generated code, including its
 // comments, is invalid. The abi package doesn't check them, so a malicious ABI could inject code by them.
 func checkABI(evmABI abi.ABI) error {
 	methods := []abi.Method{evmABI.Constructor, evmABI.Fallback, evmABI.Receive}
 	for _, method := range evmABI.Methods {
-		if err := checkIdentifier(method.RawName); err != nil {
+		if err := checkABIIdentifier(method.RawName); err != nil {
 			return fmt.Errorf("invalid method name: %v", err)
 		}
 		methods = append(methods, method)
@@ -299,7 +315,7 @@ func checkABI(evmABI abi.ABI) error {
 		}
 	}
 	for _, event := range evmABI.Events {
-		if err := checkIdentifier(event.RawName); err != nil {
+		if err := checkABIIdentifier(event.RawName); err != nil {
 			return fmt.Errorf("invalid event name: %v", err)
 		}
 		if err := checkArguments(event.Inputs); err != nil {
@@ -313,7 +329,7 @@ func checkArguments(arguments abi.Arguments) error {
 	for _, argument := range arguments {
 		// the name is optional
 		if argument.Name != "" {
-			if err := checkIdentifier(argument.Name); err != nil {
+			if err := checkABIIdentifier(argument.Name); err != nil {
 				return err
 			}
 		}
@@ -329,12 +345,12 @@ func checkType(kind abi.Type) error {
 	case abi.TupleTy:
 		// the name of struct is unavailable before solidity v0.5.11
 		if kind.TupleRawName != "" {
-			if err := checkIdentifier(kind.TupleRawName); err != nil {
+			if err := checkABIIdentifier(kind.TupleRawName); err != nil {
 				return fmt.Errorf("invalid struct name: %v", err)
 			}
 		}
 		for i, elem := range kind.TupleElems {
-			if err := checkIdentifier(kind.TupleRawNames[i]); err != nil {
+			if err := checkABIIdentifier(kind.TupleRawNames[i]); err != nil {
 				return fmt.Errorf("invalid field name of struct: %v", err)
 			}
 			if err := checkType(*elem); err != nil {

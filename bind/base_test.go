@@ -202,7 +202,8 @@ func TestDeployContractBindsAddress(t *testing.T) {
 	assert.Equal(t, expected, *backend.sent[2].To)
 
 	// nothing is sent if the address can't be calculated or the transaction can't be completed
-	for _, backend := range []*mockTransactor{{from: &from}, {nonce: types.NewBigInt(7)}, {applyErr: errors.New("node error")}} {
+	for _, backend := range []*mockTransactor{{from: &from}, {nonce: types.NewBigInt(7)}, {applyErr: errors.New("node error")},
+		{from: &from, nonce: types.NewBigIntByRaw(new(big.Int).Lsh(big.NewInt(1), 64))}} {
 		_, _, contract, err = DeployContract(nil, parsed, []byte{0x60, 0x80}, backend, owner)
 		assert.Error(t, err)
 		assert.Nil(t, contract)
@@ -338,5 +339,24 @@ func TestBindRejectsInjection(t *testing.T) {
 		if function, ok := decl.(*ast.FuncDecl); ok {
 			assert.NotEqual(t, "init", function.Name.Name)
 		}
+	}
+}
+
+func TestBindRenamesInvalidGoIdentifiers(t *testing.T) {
+	const abiJSON = `[{"type":"function","name":"$mint","stateMutability":"nonpayable","inputs":[],"outputs":[]},
+		{"type":"function","name":"total","stateMutability":"view","inputs":[],"outputs":[{"name":"$total","type":"uint256"}]},
+		{"type":"event","name":"$Minted","inputs":[]}]`
+	bind := func(aliases map[string]string) (string, error) {
+		return Bind([]string{"Main"}, []string{abiJSON}, []string{""}, nil, "main", LangGo, nil, aliases)
+	}
+
+	generated, err := bind(map[string]string{"$mint": "mint", "$Minted": "minted"})
+	assert.NoError(t, err)
+	assert.Contains(t, generated, `contract.Transact(opts, "$mint")`)
+	assert.Contains(t, generated, "ParseMinted(")
+
+	for _, aliases := range []map[string]string{{"$mint": "mint"}, {"$Minted": "minted"}, {"$mint": "a b", "$Minted": "minted"}} {
+		_, err = bind(aliases)
+		assert.ErrorContains(t, err, "use --alias for renaming")
 	}
 }

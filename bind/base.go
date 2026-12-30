@@ -87,6 +87,9 @@ func DeployContract(opts *TransactOpts, abi abi.ABI, bytecode []byte, backend Co
 	if utx.From == nil || utx.Nonce == nil {
 		return nil, nil, nil, errors.New("failed to calculate contract address, the sender or nonce is not completed by backend")
 	}
+	if !utx.Nonce.ToInt().IsUint64() {
+		return nil, nil, nil, errors.Errorf("failed to calculate contract address, nonce %v exceeds uint64", utx.Nonce.ToInt())
+	}
 	address := CreateAddress(*utx.From, utx.Nonce.ToInt().Uint64(), utx.Data)
 
 	hash, err := backend.SendTransaction(*utx)
