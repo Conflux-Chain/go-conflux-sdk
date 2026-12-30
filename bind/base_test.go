@@ -2,6 +2,10 @@ package bind
 
 import (
 	"encoding/json"
+	"errors"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"math/big"
 	"os"
 	"os/exec"
@@ -12,6 +16,7 @@ import (
 	"github.com/Conflux-Chain/go-conflux-sdk/types"
 	"github.com/Conflux-Chain/go-conflux-sdk/types/cfxaddress"
 	"github.com/ethereum/go-ethereum/accounts/abi"
+	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/stretchr/testify/assert"
 )
@@ -140,4 +145,198 @@ func TestCreateAddress(t *testing.T) {
 	data, err := hexutil.Decode(tx.Data)
 	assert.NoError(t, err)
 	assert.Equal(t, *tx.ContractCreated, CreateAddress(tx.From, tx.Nonce.ToInt().Uint64(), data))
+}
+
+const transferABI = `[{"type":"constructor","inputs":[{"name":"owner","type":"address"}]},
+	{"type":"function","name":"deposit","stateMutability":"payable","inputs":[],"outputs":[]},
+	{"type":"event","name":"Transfer","inputs":[{"name":"from","type":"address","indexed":true},{"name":"to","type":"address","indexed":true},{"name":"value","type":"uint256"}]},
+	{"type":"event","name":"Approval","inputs":[{"name":"owner","type":"address","indexed":true},{"name":"spender","type":"address","indexed":true},{"name":"value","type":"uint256"}]}]`
+
+// mockTransactor completes and records the transactions instead of sending them.
+type mockTransactor struct {
+	ContractBackend
+	from     *types.Address
+	nonce    *hexutil.Big
+	applyErr error
+	sent     []types.UnsignedTransaction
+}
+
+func (m *mockTransactor) ApplyUnsignedTransactionDefault(tx *types.UnsignedTransaction) error {
+	if m.applyErr != nil {
+		return m.applyErr
+	}
+	if tx.From == nil {
+		tx.From = m.from
+	}
+	if tx.Nonce == nil {
+		tx.Nonce = m.nonce
+	}
+	return nil
+}
+
+func (m *mockTransactor) SendTransaction(tx types.UnsignedTransaction) (types.Hash, error) {
+	m.sent = append(m.sent, tx)
+	return "0x01", nil
+}
+
+func TestDeployContractBindsAddress(t *testing.T) {
+	parsed, err := abi.JSON(strings.NewReader(transferABI))
+	assert.NoError(t, err)
+	from := cfxaddress.MustNewFromHex("0x1000000000000000000000000000000000000001", 1)
+	owner := from.MustGetCommonAddress()
+
+	backend := &mockTransactor{from: &from, nonce: types.NewBigInt(7)}
+	tx, hash, contract, err := DeployContract(nil, parsed, []byte{0x60, 0x80}, backend, owner)
+	assert.NoError(t, err)
+	assert.Equal(t, types.Hash("0x01"), *hash)
+	assert.Nil(t, tx.To)
+	assert.Len(t, tx.Data, 2+32)
+
+	expected := CreateAddress(from, 7, tx.Data)
+	_, _, err = contract.Transact(&TransactOpts{Value: types.NewBigInt(1)}, "deposit")
+	assert.NoError(t, err)
+	_, _, err = contract.Transfer(nil)
+	assert.NoError(t, err)
+	assert.Len(t, backend.sent, 3)
+	assert.Equal(t, expected, *backend.sent[1].To)
+	assert.Equal(t, expected, *backend.sent[2].To)
+
+	// nothing is sent if the address can't be calculated or the transaction can't be completed
+	for _, backend := range []*mockTransactor{{from: &from}, {nonce: types.NewBigInt(7)}, {applyErr: errors.New("node error")}} {
+		_, _, contract, err = DeployContract(nil, parsed, []byte{0x60, 0x80}, backend, owner)
+		assert.Error(t, err)
+		assert.Nil(t, contract)
+		assert.Empty(t, backend.sent)
+	}
+}
+
+func TestTransactRejectsZeroAddress(t *testing.T) {
+	parsed, err := abi.JSON(strings.NewReader(transferABI))
+	assert.NoError(t, err)
+	opts := &TransactOpts{Value: types.NewBigInt(1)}
+
+	for _, address := range []types.Address{{}, cfxaddress.MustNewFromHex("0x0000000000000000000000000000000000000000", 1)} {
+		backend := &mockTransactor{}
+		contract := NewBoundContract(address, parsed, backend, backend, backend)
+
+		_, _, err = contract.Transact(opts, "deposit")
+		assert.ErrorIs(t, err, ErrZeroAddress)
+		_, _, err = contract.RawTransact(opts, []byte{1})
+		assert.ErrorIs(t, err, ErrZeroAddress)
+		_, _, err = contract.Transfer(opts)
+		assert.ErrorIs(t, err, ErrZeroAddress)
+		_, err = contract.GenUnsignedTransactionWithError(opts, "deposit")
+		assert.ErrorIs(t, err, ErrZeroAddress)
+		assert.Empty(t, backend.sent)
+	}
+}
+
+func TestUnpackLogChecksEventSignature(t *testing.T) {
+	parsed, err := abi.JSON(strings.NewReader(transferABI))
+	assert.NoError(t, err)
+	contract := NewBoundContract(types.Address{}, parsed, nil, nil, nil)
+
+	topic := func(hash common.Hash) types.Hash { return types.Hash(hash.Hex()) }
+	from, to := common.HexToAddress("0x1000000000000000000000000000000000000001"), common.HexToAddress("0x1000000000000000000000000000000000000002")
+	newLog := func(event string) types.Log {
+		return types.Log{
+			Topics: []types.Hash{topic(parsed.Events[event].ID), topic(common.BytesToHash(from[:])), topic(common.BytesToHash(to[:]))},
+			Data:   common.BigToHash(big.NewInt(5)).Bytes(),
+		}
+	}
+
+	var transfer struct {
+		From, To common.Address
+		Value    *big.Int
+	}
+	assert.NoError(t, contract.UnpackLog(&transfer, "Transfer", newLog("Transfer")))
+	assert.Equal(t, from, transfer.From)
+	assert.Equal(t, to, transfer.To)
+	assert.Equal(t, big.NewInt(5), transfer.Value)
+	fields := make(map[string]interface{})
+	assert.NoError(t, contract.UnpackLogIntoMap(fields, "Transfer", newLog("Transfer")))
+	assert.Equal(t, map[string]interface{}{"from": from, "to": to, "value": big.NewInt(5)}, fields)
+
+	for _, c := range []struct {
+		event string
+		log   types.Log
+		err   error
+	}{
+		{"Transfer", newLog("Approval"), ErrEventSignatureMismatch},
+		{"Transfer", types.Log{Data: newLog("Transfer").Data}, ErrNoEventSignature},
+		{"Unknown", newLog("Transfer"), nil},
+	} {
+		transfer.Value = nil
+		err := contract.UnpackLog(&transfer, c.event, c.log)
+		assert.Error(t, err)
+		assert.Nil(t, transfer.Value)
+		fields := make(map[string]interface{})
+		errOfMap := contract.UnpackLogIntoMap(fields, c.event, c.log)
+		assert.Error(t, errOfMap)
+		assert.Empty(t, fields)
+		if c.err != nil {
+			assert.ErrorIs(t, err, c.err)
+			assert.ErrorIs(t, errOfMap, c.err)
+		}
+	}
+}
+
+// Any value from the input must not add code to the generated code.
+func TestBindRejectsInjection(t *testing.T) {
+	const code = "\nX struct{}\nfunc init() { panic(1) }\n//"
+	quote := func(s string) string {
+		encoded, err := json.Marshal(s)
+		assert.NoError(t, err)
+		return string(encoded)
+	}
+	function := func(name, mutability, inputs, outputs string) string {
+		return `[{"type":"function","name":` + quote(name) + `,"stateMutability":` + quote(mutability) + `,"inputs":[` + inputs + `],"outputs":[` + outputs + `]}]`
+	}
+	param := func(name, kind string) string {
+		return `{"name":` + quote(name) + `,"type":` + quote(kind) + `}`
+	}
+	tuple := func(kind, structName, field, fieldType string) string {
+		return `{"name":"p","type":` + quote(kind) + `,"internalType":` + quote("struct "+structName) + `,"components":[` + param(field, fieldType) + `]}`
+	}
+	event := func(name, input string) string {
+		return `[{"type":"event","name":` + quote(name) + `,"inputs":[` + input + `]}]`
+	}
+
+	for name, abiJSON := range map[string]string{
+		"method name":      function("f"+code, "view", "", ""),
+		"state mutability": function("f", "view"+code, "", ""),
+		"input name":       function("f", "view", param("a"+code, "uint256"), ""),
+		"input type":       function("f", "view", param("a", "bool"+code), ""),
+		"array type":       function("f", "view", param("a", "bool[1"+code+"]"), ""),
+		"output name":      function("f", "view", "", param("a"+code, "uint256")),
+		"output type":      function("f", "view", "", param("a", "string"+code)),
+		"struct name":      function("f", "view", tuple("tuple", "S"+code, "a", "bool"), ""),
+		"struct field":     function("f", "view", tuple("tuple[]", "S", "a", "bool"+code), ""),
+		"constructor":      `[{"type":"constructor","inputs":[` + param("a"+code, "uint256") + `]}]`,
+		"fallback":         `[{"type":"fallback","stateMutability":` + quote("payable"+code) + `}]`,
+		"event name":       event("E"+code, ""),
+		"event input":      event("E", param("a"+code, "uint256")),
+		"event input type": event("E", param("a", "bytes"+code)),
+	} {
+		_, err := Bind([]string{"Main"}, []string{abiJSON}, []string{"6080"}, nil, "main", LangGo, nil, nil)
+		assert.ErrorContains(t, err, "invalid", name)
+	}
+
+	_, err := Bind([]string{"Main" + code}, []string{depositABI}, []string{""}, nil, "main", LangGo, nil, nil)
+	assert.ErrorContains(t, err, "invalid contract name")
+	_, err = Bind([]string{"Main"}, []string{depositABI}, []string{""}, nil, "main", LangGo, map[string]string{"ab": "Lib" + code}, nil)
+	assert.ErrorContains(t, err, "invalid library name")
+
+	// the strings which are not used as identifiers are escaped
+	const escape = "\\\"\nfunc init() { panic(1) }\nvar _ = \""
+	abiJSON := `[{"type":"function","name":"f","stateMutability":"view","inputs":[{"name":"a","type":"uint256","internalType":` + quote(escape) + `}],"outputs":[]}]`
+	generated, err := Bind([]string{"Main"}, []string{abiJSON}, []string{"60" + escape}, []map[string]string{{"f" + escape: "01" + escape}}, "main", LangGo, nil, nil)
+	assert.NoError(t, err)
+	file, err := parser.ParseFile(token.NewFileSet(), "main.go", generated, 0)
+	assert.NoError(t, err)
+	for _, decl := range file.Decls {
+		if function, ok := decl.(*ast.FuncDecl); ok {
+			assert.NotEqual(t, "init", function.Name.Name)
+		}
+	}
 }

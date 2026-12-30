@@ -70,20 +70,31 @@ func NewBoundContract(address types.Address, abi abi.ABI, caller ContractCaller,
 
 // DeployContract deploys a contract onto the Ethereum blockchain and binds the
 // deployment address with a Go wrapper.
+//
+// The address is calculated by the sender, nonce and data of the transaction, and it has no code until the transaction
+// is executed successfully. So wait for the receipt before invoking the returned contract.
 func DeployContract(opts *TransactOpts, abi abi.ABI, bytecode []byte, backend ContractBackend, params ...interface{}) (*types.UnsignedTransaction, *types.Hash, *BoundContract, error) {
-	// Otherwise try to deploy the contract
-	c := NewBoundContract(types.Address{}, abi, backend, backend, backend)
-
-	input, err := c.abi.Pack("", params...)
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	tx, hash, err := c.transact(opts, nil, append(bytecode, input...))
+	input, err := abi.Pack("", params...)
 	if err != nil {
 		return nil, nil, nil, err
 	}
 
-	return tx, hash, c, nil
+	utx, err := completeTransaction(backend, opts, nil, append(bytecode, input...))
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	// check before sending, otherwise the address of the deployed contract is unknown
+	if utx.From == nil || utx.Nonce == nil {
+		return nil, nil, nil, errors.New("failed to calculate contract address, the sender or nonce is not completed by backend")
+	}
+	address := CreateAddress(*utx.From, utx.Nonce.ToInt().Uint64(), utx.Data)
+
+	hash, err := backend.SendTransaction(*utx)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+
+	return utx, &hash, NewBoundContract(address, abi, backend, backend, backend), nil
 }
 
 // LinkLibrary replaces the placeholders of a library in the hex encoded bytecode with the address of
@@ -230,7 +241,7 @@ func (c *BoundContract) Transact(opts *TransactOpts, method string, params ...in
 	}
 	// todo(rjl493456442) check the method is payable or not,
 	// reject invalid transaction at the first place
-	return c.transact(opts, &c.address, input)
+	return c.transact(opts, input)
 }
 
 // RawTransact initiates a transaction with the given raw calldata as the input.
@@ -238,7 +249,7 @@ func (c *BoundContract) Transact(opts *TransactOpts, method string, params ...in
 func (c *BoundContract) RawTransact(opts *TransactOpts, calldata []byte) (*types.UnsignedTransaction, *types.Hash, error) {
 	// todo(rjl493456442) check the method is payable or not,
 	// reject invalid transaction at the first place
-	return c.transact(opts, &c.address, calldata)
+	return c.transact(opts, calldata)
 }
 
 // Transfer initiates a plain transaction to move funds to the contract, calling
@@ -246,10 +257,41 @@ func (c *BoundContract) RawTransact(opts *TransactOpts, calldata []byte) (*types
 func (c *BoundContract) Transfer(opts *TransactOpts) (*types.UnsignedTransaction, *types.Hash, error) {
 	// todo(rjl493456442) check the payable fallback or receive is defined
 	// or not, reject invalid transaction at the first place
-	return c.transact(opts, &c.address, nil)
+	return c.transact(opts, nil)
 }
 
-func (c *BoundContract) transact(opts *TransactOpts, contract *types.Address, input []byte) (*types.UnsignedTransaction, *types.Hash, error) {
+// checkAddress returns error if the contract is bound to the zero address, to which the value of transactions is lost.
+func (c *BoundContract) checkAddress() error {
+	address, _, err := c.address.ToCommon()
+	if err != nil {
+		return errors.Wrap(err, "invalid contract address")
+	}
+	if address == (common.Address{}) {
+		return ErrZeroAddress
+	}
+	return nil
+}
+
+func (c *BoundContract) transact(opts *TransactOpts, input []byte) (*types.UnsignedTransaction, *types.Hash, error) {
+	if err := c.checkAddress(); err != nil {
+		return nil, nil, err
+	}
+
+	utx, err := completeTransaction(c.transactor, opts, &c.address, input)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	hash, err := c.transactor.SendTransaction(*utx)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	return utx, &hash, nil
+}
+
+// completeTransaction creates a transaction of which the missing fields are completed by the transactor.
+func completeTransaction(transactor ContractTransactor, opts *TransactOpts, contract *types.Address, input []byte) (*types.UnsignedTransaction, error) {
 	utxBase := opts
 	if opts == nil {
 		utxBase = &TransactOpts{}
@@ -260,14 +302,10 @@ func (c *BoundContract) transact(opts *TransactOpts, contract *types.Address, in
 		Data:                    types.NewBytes(input),
 	}
 
-	c.transactor.ApplyUnsignedTransactionDefault(&utx)
-
-	hash, err := c.transactor.SendTransaction(utx)
-	if err != nil {
-		return nil, nil, err
+	if err := transactor.ApplyUnsignedTransactionDefault(&utx); err != nil {
+		return nil, errors.Wrap(err, "failed to complete transaction")
 	}
-
-	return &utx, &hash, err
+	return &utx, nil
 }
 
 // GenUnsignedTransaction creates an unsigned transaction which invokes the contract method.
@@ -280,8 +318,11 @@ func (c *BoundContract) GenUnsignedTransaction(opts *TransactOpts, method string
 }
 
 // GenUnsignedTransactionWithError creates an unsigned transaction which invokes the contract method,
-// and returns error if failed to pack params.
+// and returns error if failed to pack params or the contract is bound to the zero address.
 func (c *BoundContract) GenUnsignedTransactionWithError(opts *TransactOpts, method string, params ...interface{}) (types.UnsignedTransaction, error) {
+	if err := c.checkAddress(); err != nil {
+		return types.UnsignedTransaction{}, err
+	}
 	input, err := c.packMethod(method, params...)
 	if err != nil {
 		return types.UnsignedTransaction{}, err
@@ -375,39 +416,58 @@ func (c *BoundContract) WatchLogs(opts *WatchOpts, name string, query ...[]inter
 	return logs, sub, nil
 }
 
-// UnpackLog unpacks a retrieved log into the provided output structure.
+// indexedTopics returns the indexed arguments of the event and their topics in the log, and returns error if the log is
+// not emitted by the event. Anonymous events are not supported because they can't be identified.
+func (c *BoundContract) indexedTopics(event string, log types.Log) (abi.Arguments, []common.Hash, error) {
+	definition, ok := c.abi.Events[event]
+	if !ok {
+		return nil, nil, errors.Errorf("event %v not found in abi", event)
+	}
+
+	topics := convertCfxHashesToCommon(log.Topics)
+	if len(topics) == 0 {
+		return nil, nil, ErrNoEventSignature
+	}
+	if topics[0] != definition.ID {
+		return nil, nil, ErrEventSignatureMismatch
+	}
+
+	var indexed abi.Arguments
+	for _, arg := range definition.Inputs {
+		if arg.Indexed {
+			indexed = append(indexed, arg)
+		}
+	}
+	return indexed, topics[1:], nil
+}
+
+// UnpackLog unpacks a retrieved log into the provided output structure. It returns ErrNoEventSignature or
+// ErrEventSignatureMismatch if the log is not emitted by the event. The address of the log is not checked.
 func (c *BoundContract) UnpackLog(out interface{}, event string, log types.Log) error {
+	indexed, topics, err := c.indexedTopics(event, log)
+	if err != nil {
+		return err
+	}
 	if len(log.Data) > 0 {
 		if err := c.abi.UnpackIntoInterface(out, event, log.Data); err != nil {
 			return err
 		}
 	}
-	var indexed abi.Arguments
-	for _, arg := range c.abi.Events[event].Inputs {
-		if arg.Indexed {
-			indexed = append(indexed, arg)
-		}
-	}
-
-	topicsInCommon := convertCfxHashesToCommon(log.Topics)
-	return abi.ParseTopics(out, indexed, topicsInCommon[1:])
+	return abi.ParseTopics(out, indexed, topics)
 }
 
-// UnpackLogIntoMap unpacks a retrieved log into the provided map.
+// UnpackLogIntoMap unpacks a retrieved log into the provided map. It returns the same errors as UnpackLog.
 func (c *BoundContract) UnpackLogIntoMap(out map[string]interface{}, event string, log types.Log) error {
+	indexed, topics, err := c.indexedTopics(event, log)
+	if err != nil {
+		return err
+	}
 	if len(log.Data) > 0 {
 		if err := c.abi.UnpackIntoMap(out, event, log.Data); err != nil {
 			return err
 		}
 	}
-	var indexed abi.Arguments
-	for _, arg := range c.abi.Events[event].Inputs {
-		if arg.Indexed {
-			indexed = append(indexed, arg)
-		}
-	}
-	topicsInCommon := convertCfxHashesToCommon(log.Topics)
-	return abi.ParseTopicsIntoMap(out, indexed, topicsInCommon[1:])
+	return abi.ParseTopicsIntoMap(out, indexed, topics)
 }
 
 func converHashesListToCfx(topicsList [][]common.Hash) [][]types.Hash {

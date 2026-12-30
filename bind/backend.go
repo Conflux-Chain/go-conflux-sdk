@@ -19,6 +19,15 @@ var (
 	// This error is raised when attempting to perform a pending state action
 	// on a backend that doesn't implement PendingContractCaller.
 	ErrNoPendingState = errors.New("backend does not support pending state")
+
+	// ErrZeroAddress is returned by transact operations if the contract is bound to the zero address.
+	ErrZeroAddress = errors.New("contract is bound to the zero address")
+
+	// ErrNoEventSignature is returned when unpacking a log without topics.
+	ErrNoEventSignature = errors.New("no event signature in log")
+
+	// ErrEventSignatureMismatch is returned when unpacking a log which is emitted by another event.
+	ErrEventSignatureMismatch = errors.New("event signature mismatch")
 )
 
 // ContractCaller defines the methods needed to allow operating with a contract on a read

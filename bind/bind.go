@@ -65,6 +65,12 @@ func Bind(types []string, abis []string, bytecodes []string, fsigs []map[string]
 		if err != nil {
 			return "", err
 		}
+		if err := checkIdentifier(types[i]); err != nil {
+			return "", fmt.Errorf("invalid contract name: %v", err)
+		}
+		if err := checkABI(evmABI); err != nil {
+			return "", fmt.Errorf("invalid ABI of contract %v: %v", types[i], err)
+		}
 		// Strip any whitespace from the JSON ABI
 		strippedABI := strings.Map(func(r rune) rune {
 			if unicode.IsSpace(r) {
@@ -180,7 +186,7 @@ func Bind(types []string, abis []string, bytecodes []string, fsigs []map[string]
 
 		contracts[types[i]] = &tmplContract{
 			Type:        capitalise(types[i]),
-			InputABI:    strings.Replace(strippedABI, "\"", "\\\"", -1),
+			InputABI:    strippedABI,
 			InputBin:    strings.TrimPrefix(strings.TrimSpace(bytecodes[i]), "0x"),
 			Constructor: evmABI.Constructor,
 			Calls:       calls,
@@ -211,6 +217,11 @@ func Bind(types []string, abis []string, bytecodes []string, fsigs []map[string]
 		}
 		if contracts[types[i]].Libraries, err = nameLibraries(libraries, evmABI.Constructor.Inputs); err != nil {
 			return "", fmt.Errorf("failed to bind contract %v: %v", types[i], err)
+		}
+	}
+	for _, name := range libs {
+		if err := checkIdentifier(name); err != nil {
+			return "", fmt.Errorf("invalid library name: %v", err)
 		}
 	}
 	// Check if that type has already been identified as a library
@@ -248,6 +259,100 @@ func Bind(types []string, abis []string, bytecodes []string, fsigs []map[string]
 	}
 	// For all others just return as is for now
 	return buffer.String(), nil
+}
+
+var (
+	identifierRegex = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*$`)
+	basicTypeRegex  = regexp.MustCompile(`^[a-z]+[0-9]*$`)
+	arraySizeRegex  = regexp.MustCompile(`^\[[0-9]*\]$`)
+)
+
+// checkIdentifier returns error if the name can't be used as an identifier in the generated code.
+func checkIdentifier(name string) error {
+	if !identifierRegex.MatchString(name) {
+		return fmt.Errorf("%q is not a valid identifier", name)
+	}
+	return nil
+}
+
+// checkABI returns error if any name, type or state mutability which is written to the generated code, including its
+// comments, is invalid. The abi package doesn't check them, so a malicious ABI could inject code by them.
+func checkABI(evmABI abi.ABI) error {
+	methods := []abi.Method{evmABI.Constructor, evmABI.Fallback, evmABI.Receive}
+	for _, method := range evmABI.Methods {
+		if err := checkIdentifier(method.RawName); err != nil {
+			return fmt.Errorf("invalid method name: %v", err)
+		}
+		methods = append(methods, method)
+	}
+	for _, method := range methods {
+		switch method.StateMutability {
+		case "", "pure", "view", "nonpayable", "payable":
+		default:
+			return fmt.Errorf("invalid state mutability %q", method.StateMutability)
+		}
+		if err := checkArguments(method.Inputs); err != nil {
+			return fmt.Errorf("invalid input of method %q: %v", method.RawName, err)
+		}
+		if err := checkArguments(method.Outputs); err != nil {
+			return fmt.Errorf("invalid output of method %q: %v", method.RawName, err)
+		}
+	}
+	for _, event := range evmABI.Events {
+		if err := checkIdentifier(event.RawName); err != nil {
+			return fmt.Errorf("invalid event name: %v", err)
+		}
+		if err := checkArguments(event.Inputs); err != nil {
+			return fmt.Errorf("invalid input of event %v: %v", event.RawName, err)
+		}
+	}
+	return nil
+}
+
+func checkArguments(arguments abi.Arguments) error {
+	for _, argument := range arguments {
+		// the name is optional
+		if argument.Name != "" {
+			if err := checkIdentifier(argument.Name); err != nil {
+				return err
+			}
+		}
+		if err := checkType(argument.Type); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func checkType(kind abi.Type) error {
+	switch kind.T {
+	case abi.TupleTy:
+		// the name of struct is unavailable before solidity v0.5.11
+		if kind.TupleRawName != "" {
+			if err := checkIdentifier(kind.TupleRawName); err != nil {
+				return fmt.Errorf("invalid struct name: %v", err)
+			}
+		}
+		for i, elem := range kind.TupleElems {
+			if err := checkIdentifier(kind.TupleRawNames[i]); err != nil {
+				return fmt.Errorf("invalid field name of struct: %v", err)
+			}
+			if err := checkType(*elem); err != nil {
+				return err
+			}
+		}
+		return nil
+	case abi.ArrayTy, abi.SliceTy:
+		if !arraySizeRegex.MatchString(strings.TrimPrefix(kind.String(), kind.Elem.String())) {
+			return fmt.Errorf("invalid type %q", kind.String())
+		}
+		return checkType(*kind.Elem)
+	default:
+		if !basicTypeRegex.MatchString(kind.String()) {
+			return fmt.Errorf("invalid type %q", kind.String())
+		}
+		return nil
+	}
 }
 
 // nameLibraries sorts the libraries by name and names the params of their addresses in the deploy function. The pattern
