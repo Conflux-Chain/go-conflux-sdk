@@ -6,5 +6,5 @@ func FormatAddressStrToHex(address string) string {
 		return address
 	}
 	cfxAddr := MustNewFromBase32(address)
-	return "0x" + cfxAddr.GetHexAddress()
+	return cfxAddr.GetHexAddress()
 }
