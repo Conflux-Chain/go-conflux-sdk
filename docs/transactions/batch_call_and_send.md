@@ -8,7 +8,7 @@ Please see example from [example_bulk](https://github.com/conflux-fans/go-conflu
 2. `BulkCaller.Cfx().XXX` *(XXX means RPC methods)* to append request, and the returned result and error are pointers for saving results after requests are sent.
    > Besides `Cfx`, there are also `Debug`, `Trace`, `Pos` methods for acquiring RPC methods for the corresponding namespace
 3. `BulkCaller.Execute` to send requests.
-4. The result and error pointer of step 2 are filled by request results. The error is `bulk.ErrNullResponse` if the node responds null, for example the block or transaction receipt is not found, and the result is meaningless in this case.
+4. The result and error pointer of step 2 are filled by request results. The error is `bulk.ErrNullResponse` if the node responds null, for example the block or transaction receipt is not found, and the result is meaningless in this case. The only exception is `FilterTraces`, which returns an empty list without error because the node responds null if no trace matches.
 5. `BulkCaller.Clear` to clear request cache for new bulk call action.
 
 ```golang

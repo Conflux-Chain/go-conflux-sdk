@@ -109,6 +109,38 @@ func TestBulkCallerExecuteAgainAfterNull(t *testing.T) {
 	assert.Equal(t, "0x5", risk.String())
 }
 
+func TestBulkCallerNullOfLists(t *testing.T) {
+	node := mockrpc.New(t, 1, 1)
+	node.Return("cfx_getLogs", nil)
+	node.Return("trace_transaction", nil)
+	node.Return("trace_filter", nil)
+	caller := bulk.NewBulkCaller(sdk.MustNewClient(node.URL))
+
+	_, logsErr := caller.GetLogs(types.LogFilter{})
+	txTraces, txTracesErr := caller.Trace().GetTransactionTraces("0x1111111111111111111111111111111111111111111111111111111111111111")
+	// the node responds null if no trace matches
+	filtered, filteredErr := caller.Trace().FilterTraces(types.TraceFilter{})
+	for _, traces := range []int{0, 1, 0} {
+		if traces > 0 {
+			node.Return("trace_transaction", []interface{}{map[string]interface{}{"type": "call", "action": map[string]interface{}{}}})
+			node.Return("trace_filter", []interface{}{map[string]interface{}{"type": "call", "action": map[string]interface{}{}}})
+		} else {
+			node.Return("trace_transaction", nil)
+			node.Return("trace_filter", nil)
+		}
+		assert.NoError(t, caller.Execute())
+		assert.ErrorIs(t, *logsErr, bulk.ErrNullResponse)
+		assert.NoError(t, *filteredErr)
+		assert.Len(t, *filtered, traces)
+		if traces > 0 {
+			assert.NoError(t, *txTracesErr)
+			assert.Len(t, *txTraces, traces)
+		} else {
+			assert.ErrorIs(t, *txTracesErr, bulk.ErrNullResponse)
+		}
+	}
+}
+
 func TestBulkSenderNonceOfAddressAliases(t *testing.T) {
 	node := mockrpc.New(t, 1029, 1029)
 	// the node rejects addresses of other networks

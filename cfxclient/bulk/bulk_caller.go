@@ -120,6 +120,9 @@ func (b *BulkCaller) Clear() {
 	}
 }
 
+// methodFilterTraces is the only method of which the null response means an empty list
+const methodFilterTraces = "trace_filter"
+
 func batchCall(caller sdk.ClientOperator,
 	batchElems *[]rpc.BatchElem,
 	outHandlers map[int]*OutputHandler,
@@ -144,10 +147,15 @@ func batchCall(caller sdk.ClientOperator,
 		_errors[i] = v.Error
 
 		result := v.Result.(*interface{})
-		if v.Error == nil && *result == nil && reflect.ValueOf(results[i]).Kind() == reflect.Ptr {
-			_errors[i] = ErrNullResponse
+		if v.Error == nil && *result == nil && results[i] != nil {
 			// restore it, otherwise the result is lost when executing again
 			*result = results[i]
+			if v.Method == methodFilterTraces {
+				// the node responds null if no trace matches, so clear the result of the last execution
+				reflect.ValueOf(results[i]).Elem().SetZero()
+			} else {
+				_errors[i] = ErrNullResponse
+			}
 		}
 	}
 
