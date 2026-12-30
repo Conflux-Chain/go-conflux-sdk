@@ -1726,7 +1726,7 @@ assumption.
 #### func (*BulkCfxCaller) GetBlockRewardInfo
 
 ```go
-func (client *BulkCfxCaller) GetBlockRewardInfo(epoch types.Epoch) ([]types.RewardInfo, *error)
+func (client *BulkCfxCaller) GetBlockRewardInfo(epoch types.Epoch) (*[]types.RewardInfo, *error)
 ```
 GetBlockRewardInfo returns block reward information in an epoch
 
@@ -1757,7 +1757,7 @@ block is not found, return nil.
 #### func (*BulkCfxCaller) GetBlocksByEpoch
 
 ```go
-func (client *BulkCfxCaller) GetBlocksByEpoch(epoch *types.Epoch) ([]types.Hash, *error)
+func (client *BulkCfxCaller) GetBlocksByEpoch(epoch *types.Epoch) (*[]types.Hash, *error)
 ```
 GetBlocksByEpoch returns the blocks hash in the specified epoch.
 
@@ -1785,7 +1785,7 @@ GetCollateralForStorage returns balance of the given account.
 #### func (*BulkCfxCaller) GetDepositList
 
 ```go
-func (client *BulkCfxCaller) GetDepositList(address types.Address, epoch ...*types.Epoch) ([]types.DepositInfo, *error)
+func (client *BulkCfxCaller) GetDepositList(address types.Address, epoch ...*types.Epoch) (*[]types.DepositInfo, *error)
 ```
 GetDepositList returns deposit list of the given account.
 
@@ -1813,7 +1813,7 @@ GetInterestRate returns interest rate of the given epoch
 #### func (*BulkCfxCaller) GetLogs
 
 ```go
-func (client *BulkCfxCaller) GetLogs(filter types.LogFilter) ([]types.Log, *error)
+func (client *BulkCfxCaller) GetLogs(filter types.LogFilter) (*[]types.Log, *error)
 ```
 GetLogs returns logs that matching the specified filter.
 
@@ -1857,7 +1857,7 @@ nil if block not exist
 #### func (*BulkCfxCaller) GetSkippedBlocksByEpoch
 
 ```go
-func (client *BulkCfxCaller) GetSkippedBlocksByEpoch(epoch *types.Epoch) ([]types.Hash, *error)
+func (client *BulkCfxCaller) GetSkippedBlocksByEpoch(epoch *types.Epoch) (*[]types.Hash, *error)
 ```
 GetSkippedBlocksByEpoch returns skipped block hashes of given epoch
 
@@ -1922,7 +1922,7 @@ receipt is found, return nil.
 #### func (*BulkCfxCaller) GetVoteList
 
 ```go
-func (client *BulkCfxCaller) GetVoteList(address types.Address, epoch ...*types.Epoch) ([]types.VoteStakeInfo, *error)
+func (client *BulkCfxCaller) GetVoteList(address types.Address, epoch ...*types.Epoch) (*[]types.VoteStakeInfo, *error)
 ```
 GetVoteList returns vote list of the given account.
 

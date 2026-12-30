@@ -193,8 +193,8 @@ func (client *BulkCfxCaller) Call(request types.CallRequest, epoch *types.Epoch)
 }
 
 // GetLogs returns logs that matching the specified filter.
-func (client *BulkCfxCaller) GetLogs(filter types.LogFilter) ([]types.Log, *error) {
-	result := make([]types.Log, 0)
+func (client *BulkCfxCaller) GetLogs(filter types.LogFilter) (*[]types.Log, *error) {
+	result := new([]types.Log)
 	err := new(error)
 
 	elem := newBatchElem(result, "cfx_getLogs", filter)
@@ -226,8 +226,8 @@ func (client *BulkCfxCaller) EstimateGasAndCollateral(request types.CallRequest,
 }
 
 // GetBlocksByEpoch returns the blocks hash in the specified epoch.
-func (client *BulkCfxCaller) GetBlocksByEpoch(epoch *types.Epoch) ([]types.Hash, *error) {
-	result := make([]types.Hash, 0)
+func (client *BulkCfxCaller) GetBlocksByEpoch(epoch *types.Epoch) (*[]types.Hash, *error) {
+	result := new([]types.Hash)
 	err := new(error)
 
 	elem := newBatchElem(result, "cfx_getBlocksByEpoch", epoch)
@@ -343,8 +343,8 @@ func (client *BulkCfxCaller) CheckBalanceAgainstTransaction(accountAddress types
 }
 
 // GetSkippedBlocksByEpoch returns skipped block hashes of given epoch
-func (client *BulkCfxCaller) GetSkippedBlocksByEpoch(epoch *types.Epoch) ([]types.Hash, *error) {
-	result := make([]types.Hash, 0)
+func (client *BulkCfxCaller) GetSkippedBlocksByEpoch(epoch *types.Epoch) (*[]types.Hash, *error) {
+	result := new([]types.Hash)
 	err := new(error)
 
 	elem := newBatchElem(result, "cfx_getSkippedBlocksByEpoch", epoch)
@@ -388,8 +388,8 @@ func (client *BulkCfxCaller) GetAccumulateInterestRate(epoch ...*types.Epoch) (*
 }
 
 // GetBlockRewardInfo returns block reward information in an epoch
-func (client *BulkCfxCaller) GetBlockRewardInfo(epoch types.Epoch) ([]types.RewardInfo, *error) {
-	result := make([]types.RewardInfo, 0)
+func (client *BulkCfxCaller) GetBlockRewardInfo(epoch types.Epoch) (*[]types.RewardInfo, *error) {
+	result := new([]types.RewardInfo)
 	err := new(error)
 
 	elem := newBatchElem(result, "cfx_getBlockRewardInfo", epoch)
@@ -408,8 +408,8 @@ func (client *BulkCfxCaller) GetClientVersion() (*string, *error) {
 }
 
 // GetDepositList returns deposit list of the given account.
-func (client *BulkCfxCaller) GetDepositList(address types.Address, epoch ...*types.Epoch) ([]types.DepositInfo, *error) {
-	result := make([]types.DepositInfo, 0)
+func (client *BulkCfxCaller) GetDepositList(address types.Address, epoch ...*types.Epoch) (*[]types.DepositInfo, *error) {
+	result := new([]types.DepositInfo)
 	err := new(error)
 	realEpoch := get1stEpochIfy(epoch)
 
@@ -419,8 +419,8 @@ func (client *BulkCfxCaller) GetDepositList(address types.Address, epoch ...*typ
 }
 
 // GetVoteList returns vote list of the given account.
-func (client *BulkCfxCaller) GetVoteList(address types.Address, epoch ...*types.Epoch) ([]types.VoteStakeInfo, *error) {
-	result := make([]types.VoteStakeInfo, 0)
+func (client *BulkCfxCaller) GetVoteList(address types.Address, epoch ...*types.Epoch) (*[]types.VoteStakeInfo, *error) {
+	result := new([]types.VoteStakeInfo)
 	err := new(error)
 	realEpoch := get1stEpochIfy(epoch)
 
