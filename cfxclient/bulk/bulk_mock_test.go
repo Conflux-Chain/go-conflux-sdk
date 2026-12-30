@@ -66,29 +66,47 @@ func TestBulkCallerErrorOfEachRequest(t *testing.T) {
 		}
 		return nil, nil
 	}
-	for _, method := range []string{"cfx_getTransactionByHash", "cfx_getTransactionReceipt", "cfx_getBlockByHash"} {
+	for _, method := range []string{"cfx_getTransactionByHash", "cfx_getTransactionReceipt", "cfx_getBlockByHash", "cfx_getConfirmationRiskByHash", "cfx_call"} {
 		node.Handle(method, respond)
 	}
 
 	caller := bulk.NewBulkCaller(sdk.MustNewClient(node.URL))
 	existTx, existErr := caller.GetTransactionByHash(exist)
 	_, badErr := caller.GetTransactionByHash(bad)
-	missingTx, missingErr := caller.GetTransactionByHash(missing)
-	receipt, receiptErr := caller.GetTransactionReceipt(missing)
-	summary, summaryErr := caller.GetBlockSummaryByHash(missing)
-	block, blockErr := caller.GetBlockByHash(missing)
+	_, missingErr := caller.GetTransactionByHash(missing)
+	_, receiptErr := caller.GetTransactionReceipt(missing)
+	_, summaryErr := caller.GetBlockSummaryByHash(missing)
+	_, blockErr := caller.GetBlockByHash(missing)
+	_, riskErr := caller.GetRawBlockConfirmationRisk(missing)
+	callErr := new(error)
+	caller.Customer().ContractCall(types.CallRequest{To: &contractAddress}, nil, func([]byte) error {
+		t.Error("null must not be decoded")
+		return nil
+	}, callErr)
 
 	assert.NoError(t, caller.Execute())
 	assert.NoError(t, *existErr)
 	assert.Equal(t, exist, existTx.Hash)
 	assert.ErrorContains(t, *badErr, "node is busy")
-	for _, err := range []*error{missingErr, receiptErr, summaryErr, blockErr} {
-		assert.NoError(t, *err)
+	for _, err := range []*error{missingErr, receiptErr, summaryErr, blockErr, riskErr, callErr} {
+		assert.ErrorIs(t, *err, bulk.ErrNullResponse)
 	}
-	assert.Equal(t, &types.Transaction{}, missingTx)
-	assert.Equal(t, &types.TransactionReceipt{}, receipt)
-	assert.Equal(t, &types.BlockSummary{}, summary)
-	assert.Equal(t, &types.Block{}, block)
+}
+
+// The result is still filled if the request is executed again after the node responded null.
+func TestBulkCallerExecuteAgainAfterNull(t *testing.T) {
+	node := mockrpc.New(t, 1, 1)
+	node.Return("cfx_getConfirmationRiskByHash", nil)
+	caller := bulk.NewBulkCaller(sdk.MustNewClient(node.URL))
+
+	risk, riskErr := caller.GetRawBlockConfirmationRisk("0x1111111111111111111111111111111111111111111111111111111111111111")
+	assert.NoError(t, caller.Execute())
+	assert.ErrorIs(t, *riskErr, bulk.ErrNullResponse)
+
+	node.Return("cfx_getConfirmationRiskByHash", "0x5")
+	assert.NoError(t, caller.Execute())
+	assert.NoError(t, *riskErr)
+	assert.Equal(t, "0x5", risk.String())
 }
 
 func TestBulkSenderNonceOfAddressAliases(t *testing.T) {
