@@ -69,7 +69,8 @@ tx, hash, yourContract, err := DeployYourContract(<*bind.TransactOpts>, client,<
 if err != nil {
 	panic(err)
 }
-// yourContract is deployed contract instance
+// yourContract is the contract instance bound to the address calculated by the transaction,
+// wait for the transaction to be executed successfully before using it
 ```
 
 Or use an existing contract:
