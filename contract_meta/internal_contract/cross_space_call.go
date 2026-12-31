@@ -42,7 +42,11 @@ func getCrossSpaceCallAddress(client sdk.ClientOperator) (types.Address, error) 
 
 func (ac *CrossSpaceCall) MappedBalance(opts *types.ContractMethodCallOption, addr types.Address) (*big.Int, error) {
 	var tmp *big.Int = new(big.Int)
-	err := ac.Call(opts, &tmp, "mappedBalance", addr.MustGetCommonAddress())
+	addrComm, err := toCommonAddress(ac.Client, addr)
+	if err != nil {
+		return nil, err
+	}
+	err = ac.Call(opts, &tmp, "mappedBalance", addrComm)
 	if err != nil {
 		return nil, err
 	}
@@ -51,7 +55,11 @@ func (ac *CrossSpaceCall) MappedBalance(opts *types.ContractMethodCallOption, ad
 
 func (ac *CrossSpaceCall) MappedNonce(opts *types.ContractMethodCallOption, addr types.Address) (*big.Int, error) {
 	var tmp *big.Int = new(big.Int)
-	err := ac.Call(opts, &tmp, "mappedNonce", addr.MustGetCommonAddress())
+	addrComm, err := toCommonAddress(ac.Client, addr)
+	if err != nil {
+		return nil, err
+	}
+	err = ac.Call(opts, &tmp, "mappedNonce", addrComm)
 	if err != nil {
 		return nil, err
 	}

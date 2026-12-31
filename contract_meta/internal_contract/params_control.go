@@ -46,7 +46,11 @@ func getParamsControlAddress(client sdk.ClientOperator) (types.Address, error) {
 
 func (p *ParamsControl) ReadVote(opts *types.ContractMethodCallOption, addr types.Address) ([]ParamsControlVote, error) {
 	out := []ParamsControlVote{}
-	err := p.Call(opts, &out, "readVote", addr.MustGetCommonAddress())
+	addrComm, err := toCommonAddress(p.Client, addr)
+	if err != nil {
+		return nil, err
+	}
+	err = p.Call(opts, &out, "readVote", addrComm)
 	if err != nil {
 		return nil, err
 	}

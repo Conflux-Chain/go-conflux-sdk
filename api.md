@@ -778,18 +778,17 @@ GetVoteList returns vote list of the given account.
 ```go
 func (client *Client) MustNewAddress(base32OrHex string) types.Address
 ```
-MustNewAddress create conflux address by base32 string or hex40 string, if
-base32OrHex is base32 and networkID is passed it will create cfx Address use
-networkID of current client. it will painc if error occured.
+MustNewAddress create conflux address by base32 string or hex40 string, and
+panics if error occurred, see NewAddress for details.
 
 #### func (*Client) NewAddress
 
 ```go
 func (client *Client) NewAddress(base32OrHex string) (types.Address, error)
 ```
-NewAddress create conflux address by base32 string or hex40 string, if
-base32OrHex is base32 and networkID is passed it will create cfx Address use
-networkID of current client.
+NewAddress create conflux address by base32 string or hex40 string with the
+networkID of current client, and returns error if base32OrHex is base32 and
+belongs to another network.
 
 #### func (*Client) Pos
 
@@ -2258,7 +2257,8 @@ var (
 ```go
 func FormatAddressStrToHex(address string) string
 ```
-FormatAddressStrToHex format hex or base32 address to hex string
+FormatAddressStrToHex format hex or base32 address to hex string, and panics if
+address is neither of them.
 
 ### type Address
 
@@ -2275,9 +2275,8 @@ create an Address object and don't use Address{} which is an invalid address.
 ```go
 func MustNew(base32OrHex string, networkID ...uint32) Address
 ```
-MustNew create conflux address by base32 string or hex40 string, if base32OrHex
-is base32 and networkID is setted it will check if networkID match, it will
-painc if error occured.
+MustNew create conflux address by base32 string or hex40 string, and panics if
+error occurred, see New for details.
 
 #### func  MustNewFromBase32
 
@@ -2468,7 +2467,9 @@ address type
 ```go
 func (a *Address) MustGetCommonAddress() common.Address
 ```
-MustGetCommonAddress returns common address and panic if error
+MustGetCommonAddress returns common address and panic if error. The network is
+dropped, so call CompleteByClient or CompleteByNetworkID before it to check the
+network, for example when the address is an argument of a contract method.
 
 #### func (*Address) MustGetVerboseBase32Address
 

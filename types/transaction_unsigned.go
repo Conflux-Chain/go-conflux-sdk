@@ -188,6 +188,10 @@ func (tx *UnsignedTransaction) EncodeWithSignature(v byte, r, s []byte) ([]byte,
 
 // Decode decodes RLP encoded data to tx
 func (tx *UnsignedTransaction) Decode(data []byte, networkID uint32) error {
+	if len(data) < 4 {
+		return errors.New("data should not be less than 4")
+	}
+
 	if string(data[:3]) != string(TRANSACTION_TYPE_PREFIX) {
 		utxForRlp := new(unsignedLegacyTransactionForRlp)
 		err := rlp.DecodeBytes(data, utxForRlp)

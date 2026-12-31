@@ -101,7 +101,7 @@ func (p *PrivatekeyAccountManager) Delete(address types.Address, passphrase stri
 
 	delete(p.accountsMap, address.GetHexAddress())
 	for i, addr := range p.addresses {
-		if addr.Equals(&address) {
+		if addr.GetHexAddress() == address.GetHexAddress() {
 			p.addresses = append(p.addresses[:i], p.addresses[i+1:]...)
 			break
 		}
@@ -215,7 +215,10 @@ func (p *PrivatekeyAccountManager) pushAccount(key *ecdsa.PrivateKey) types.Addr
 	p.mutex.Lock()
 	defer p.mutex.Unlock()
 	cfxAddr := CfxAddressOfPrivateKey(key, p.networkID)
-	p.addresses = append(p.addresses, cfxAddr)
+	// The key may be imported repeatedly, but the account should be listed only once, otherwise it's still listed after deleted
+	if !p.Contains(cfxAddr) {
+		p.addresses = append(p.addresses, cfxAddr)
+	}
 	p.accountsMap[cfxAddr.GetHexAddress()] = key
 	return cfxAddr
 }

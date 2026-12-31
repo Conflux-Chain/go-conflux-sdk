@@ -1,6 +1,7 @@
 package cfxaddress
 
 import (
+	"runtime"
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -17,4 +18,18 @@ func TestFormatAddressStrToHex(t *testing.T) {
 		assert.Equal(t, address.MustGetCommonAddress(), common.HexToAddress(formatted))
 	}
 	assert.Equal(t, "", FormatAddressStrToHex(""))
+}
+
+func TestFormatInvalidAddressStrToHex(t *testing.T) {
+	for _, input := range []string{"0", "c", "cfx:"} {
+		func() {
+			defer func() {
+				err := recover()
+				assert.NotNil(t, err, input)
+				_, isRuntimeError := err.(runtime.Error)
+				assert.False(t, isRuntimeError, "%v: %v", input, err)
+			}()
+			FormatAddressStrToHex(input)
+		}()
+	}
 }

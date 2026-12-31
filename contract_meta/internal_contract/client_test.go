@@ -8,6 +8,7 @@ import (
 	sdk "github.com/Conflux-Chain/go-conflux-sdk"
 	"github.com/Conflux-Chain/go-conflux-sdk/internal/mockrpc"
 	"github.com/Conflux-Chain/go-conflux-sdk/types"
+	"github.com/Conflux-Chain/go-conflux-sdk/types/cfxaddress"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -62,4 +63,96 @@ func TestContractsUseTheirOwnClient(t *testing.T) {
 		assert.Equal(t, am.List()[0].String(), sender)
 		assert.Equal(t, 1, sent)
 	}
+}
+
+// The arguments of contract methods don't contain the network, so it must be checked before.
+func TestArgumentsOfOtherNetwork(t *testing.T) {
+	const hash = "0x1111111111111111111111111111111111111111111111111111111111111111"
+	sent, called := 0, 0
+	node := mockrpc.New(t, 1, 1)
+	node.Handle("cfx_sendRawTransaction", func([]json.RawMessage) (interface{}, error) {
+		sent++
+		return hash, nil
+	})
+	node.Handle("cfx_call", func([]json.RawMessage) (interface{}, error) {
+		called++
+		return hash, nil
+	})
+	node.Return("txpool_nextNonce", "0x7")
+	client := sdk.MustNewClient(node.URL)
+	client.SetAccountManager(sdk.NewPrivatekeyAccountManager([]string{"0x0101010101010101010101010101010101010101010101010101010101010101"}, 1))
+
+	const hex = "0x8000000000000000000000000000000000000001"
+	testnet, unspecified := cfxaddress.MustNewFromHex(hex, 1), cfxaddress.MustNewFromHex(hex)
+	mainnet := cfxaddress.MustNewFromHex(hex, 1029)
+
+	staking, err := NewStaking(client)
+	assert.NoError(t, err)
+	admin, err := NewAdminControl(client)
+	assert.NoError(t, err)
+	cross, err := NewCrossSpaceCall(client)
+	assert.NoError(t, err)
+	params, err := NewParamsControl(client)
+	assert.NoError(t, err)
+	pos, err := NewPoSRegister(client)
+	assert.NoError(t, err)
+	sponsor, err := NewSponsor(client)
+	assert.NoError(t, err)
+
+	option := &types.ContractMethodSendOption{Gas: types.NewBigInt(100000), StorageLimit: types.NewUint64(0), GasPrice: types.NewBigInt(1)}
+	one := big.NewInt(1)
+	type address = types.Address
+	drop := func(_ interface{}, err error) error { return err }
+
+	sends := map[string]func(a, b address) error{
+		"Destroy":                 func(a, _ address) error { return drop(admin.Destroy(option, a)) },
+		"SetAdmin":                func(a, b address) error { return drop(admin.SetAdmin(option, a, b)) },
+		"AddPrivilegeByAdmin":     func(a, b address) error { return drop(sponsor.AddPrivilegeByAdmin(option, a, []address{a, b})) },
+		"RemovePrivilegeByAdmin":  func(a, b address) error { return drop(sponsor.RemovePrivilegeByAdmin(option, a, []address{a, b})) },
+		"SetSponsorForGas":        func(a, _ address) error { return drop(sponsor.SetSponsorForGas(option, a, one)) },
+		"SetSponsorForCollateral": func(a, _ address) error { return drop(sponsor.SetSponsorForCollateral(option, a)) },
+	}
+	calls := map[string]func(a, b address) error{
+		"GetAdmin":                         func(a, _ address) error { return drop(admin.GetAdmin(nil, a)) },
+		"MappedBalance":                    func(a, _ address) error { return drop(cross.MappedBalance(nil, a)) },
+		"MappedNonce":                      func(a, _ address) error { return drop(cross.MappedNonce(nil, a)) },
+		"ReadVote":                         func(a, _ address) error { return drop(params.ReadVote(nil, a)) },
+		"PoSRegister.ReadVote":             func(a, _ address) error { return drop(pos.ReadVote(nil, a)) },
+		"GetSponsorForGas":                 func(a, _ address) error { return drop(sponsor.GetSponsorForGas(nil, a)) },
+		"GetSponsoredBalanceForGas":        func(a, _ address) error { return drop(sponsor.GetSponsoredBalanceForGas(nil, a)) },
+		"GetSponsoredGasFeeUpperBound":     func(a, _ address) error { return drop(sponsor.GetSponsoredGasFeeUpperBound(nil, a)) },
+		"GetSponsorForCollateral":          func(a, _ address) error { return drop(sponsor.GetSponsorForCollateral(nil, a)) },
+		"GetSponsoredBalanceForCollateral": func(a, _ address) error { return drop(sponsor.GetSponsoredBalanceForCollateral(nil, a)) },
+		"IsWhitelisted":                    func(a, b address) error { return drop(sponsor.IsWhitelisted(nil, a, b)) },
+		"IsAllWhitelisted":                 func(a, _ address) error { return drop(sponsor.IsAllWhitelisted(nil, a)) },
+		"GetAvailableStoragePoints":        func(a, _ address) error { return drop(sponsor.GetAvailableStoragePoints(nil, a)) },
+		"GetStakingBalance":                func(a, _ address) error { return drop(staking.GetStakingBalance(nil, a)) },
+		"GetLockedStakingBalance":          func(a, _ address) error { return drop(staking.GetLockedStakingBalance(nil, a, one)) },
+		"GetVotePower":                     func(a, _ address) error { return drop(staking.GetVotePower(nil, a, one)) },
+	}
+
+	for _, methods := range []map[string]func(a, b address) error{sends, calls} {
+		for name, method := range methods {
+			assert.ErrorContains(t, method(mainnet, testnet), "mismatch", name)
+		}
+	}
+	for _, name := range []string{"SetAdmin", "AddPrivilegeByAdmin", "RemovePrivilegeByAdmin"} {
+		assert.ErrorContains(t, sends[name](testnet, mainnet), "mismatch", name)
+	}
+	assert.ErrorContains(t, calls["IsWhitelisted"](testnet, mainnet), "mismatch")
+	assert.Zero(t, sent)
+	assert.Zero(t, called)
+
+	for name, send := range sends {
+		assert.NoError(t, send(testnet, unspecified), name)
+	}
+	assert.Equal(t, len(sends), sent)
+	// the response of node is not decoded successfully by some methods, but the network of the addresses is accepted
+	for name, call := range calls {
+		if err := call(unspecified, testnet); err != nil {
+			assert.NotContains(t, err.Error(), "mismatch", name)
+		}
+	}
+	assert.NotZero(t, called)
+	assert.Equal(t, cfxaddress.MustNewFromHex(hex), unspecified)
 }

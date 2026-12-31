@@ -141,3 +141,18 @@ func TestDecodeRlpToUnsignTransction(t *testing.T) {
 		t.Errorf("\njson of expect is %+v,\njson of acutal is %+v", expect, actual)
 	}
 }
+
+func TestDecodeShortData(t *testing.T) {
+	for length := 0; length < 4; length++ {
+		for _, data := range [][]byte{make([]byte, length), TRANSACTION_TYPE_PREFIX[:min(length, 3)]} {
+			var unsigned UnsignedTransaction
+			if err := unsigned.Decode(data, 1); err == nil {
+				t.Errorf("expect error when decoding unsigned transaction from %x", data)
+			}
+			var signed SignedTransaction
+			if err := signed.Decode(data, 1); err == nil {
+				t.Errorf("expect error when decoding signed transaction from %x", data)
+			}
+		}
+	}
+}

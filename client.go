@@ -255,7 +255,8 @@ func (client *Client) SetChainId(chainId uint32) {
 	client.chainID = &chainId
 }
 
-// NewAddress create conflux address by base32 string or hex40 string, if base32OrHex is base32 and networkID is passed it will create cfx Address use networkID of current client.
+// NewAddress create conflux address by base32 string or hex40 string with the networkID of current client, and returns error
+// if base32OrHex is base32 and belongs to another network.
 func (client *Client) NewAddress(base32OrHex string) (types.Address, error) {
 	networkID, err := client.GetNetworkID()
 	if err != nil {
@@ -264,8 +265,7 @@ func (client *Client) NewAddress(base32OrHex string) (types.Address, error) {
 	return cfxaddress.New(base32OrHex, networkID)
 }
 
-// MustNewAddress create conflux address by base32 string or hex40 string, if base32OrHex is base32 and networkID is passed it will create cfx Address use networkID of current client.
-// it will painc if error occured.
+// MustNewAddress create conflux address by base32 string or hex40 string, and panics if error occurred, see NewAddress for details.
 func (client *Client) MustNewAddress(base32OrHex string) types.Address {
 	address, err := client.NewAddress(base32OrHex)
 	if err != nil {
@@ -1110,8 +1110,18 @@ func (client *Client) DeployContract(option *types.ContractDeployOption, abiJSON
 					continue
 				}
 
-				if txReceipt.OutcomeStatus == 1 {
-					result.Error = errors.Errorf("transaction execution failed, reason %v, hash = %v", txReceipt.TxExecErrorMsg, txhash)
+				// Neither failed nor skipped transactions create the contract
+				if txReceipt.OutcomeStatus != 0 {
+					reason := ""
+					if txReceipt.TxExecErrorMsg != nil {
+						reason = *txReceipt.TxExecErrorMsg
+					}
+					result.Error = errors.Errorf("transaction execution failed, outcome status %v, reason %v, hash = %v", uint64(txReceipt.OutcomeStatus), reason, txhash)
+					return
+				}
+
+				if txReceipt.ContractCreated == nil {
+					result.Error = errors.Errorf("no contract address in transaction receipt, hash = %v", txhash)
 					return
 				}
 

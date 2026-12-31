@@ -159,13 +159,12 @@ func TestUnmarshalJSON(t *testing.T) {
 
 func TestNewAddress(t *testing.T) {
 	expect := MustNewFromBase32("net333:acbz3pb47pyhxe0zb9j60bn8fspgpfrtwe5m81sa4w")
-	addr, err := New("cfxtest:acbz3pb47pyhxe0zb9j60bn8fspgpfrtwehypyj6mm", 333)
-	fatalIfErr(t, err)
-	if !reflect.DeepEqual(addr, expect) {
-		t.Fatalf("expect %v, actual %v", expect, addr)
+	_, err := New("cfxtest:acbz3pb47pyhxe0zb9j60bn8fspgpfrtwehypyj6mm", 333)
+	if err == nil {
+		t.Fatal("expect error if the network of address is different from the passed one")
 	}
 
-	addr, err = New("0x835cB03Aeb287992D50FD1Cb057e2B986615aF91", 333)
+	addr, err := New("0x835cB03Aeb287992D50FD1Cb057e2B986615aF91", 333)
 	fatalIfErr(t, err)
 	if !reflect.DeepEqual(addr, expect) {
 		t.Fatalf("expect %v, actual %v", expect, addr)
