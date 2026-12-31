@@ -8,11 +8,15 @@ import (
 	"math/big"
 
 	"github.com/Conflux-Chain/go-conflux-sdk/utils/addressutil"
+	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/rlp"
 	"github.com/pkg/errors"
 )
+
+// signatureValueLength is the length of R and S in bytes
+const signatureValueLength = 32
 
 // SignedTransaction represents a transaction with signature,
 // it is the transaction information for sending transaction.
@@ -142,11 +146,17 @@ func (tx *SignedTransaction) Hash() ([]byte, error) {
 	return crypto.Keccak256(encoded), nil
 }
 
-// Sender recovers the sender from a signed transaction
+// Sender recovers the sender from a signed transaction. It returns error if the signature is not canonical, such as S is
+// larger than half of the curve order, which is also rejected by the node.
 func (tx *SignedTransaction) Sender(networkId uint32) (Address, error) {
 	hash, err := tx.UnsignedTransaction.Hash()
 	if err != nil {
 		return Address{}, errors.WithStack(err)
+	}
+
+	r, s := new(big.Int).SetBytes(tx.R), new(big.Int).SetBytes(tx.S)
+	if !crypto.ValidateSignatureValues(tx.V, r, s, true) {
+		return Address{}, errors.New("invalid signature values")
 	}
 
 	pub, err := crypto.Ecrecover(hash, tx.Signature())
@@ -158,10 +168,11 @@ func (tx *SignedTransaction) Sender(networkId uint32) (Address, error) {
 	return addressutil.PubkeyToAddress(pubStr, networkId)
 }
 
-// Signature returns the signature of the transaction
+// Signature returns the signature of the transaction in the format of R || S || V, R and S are padded to 32 bytes
 func (tx *SignedTransaction) Signature() []byte {
-	sig := []byte(tx.R)
-	sig = append(sig, tx.S...)
+	sig := make([]byte, 0, crypto.SignatureLength)
+	sig = append(sig, common.LeftPadBytes(tx.R, signatureValueLength)...)
+	sig = append(sig, common.LeftPadBytes(tx.S, signatureValueLength)...)
 	sig = append(sig, tx.V)
 	return sig
 }
@@ -186,10 +197,16 @@ func (tx *signedTransactionForRlp) toSignedTransaction(networkID uint32) (*Signe
 	if err != nil {
 		return nil, err
 	}
+
+	r, s := tx.R.Bytes(), tx.S.Bytes()
+	if len(r) > signatureValueLength || len(s) > signatureValueLength {
+		return nil, errors.Errorf("R and S of signature should not be longer than %v bytes", signatureValueLength)
+	}
+
 	return &SignedTransaction{
 		UnsignedTransaction: *unsigned,
 		V:                   tx.V,
-		R:                   tx.R.Bytes(),
-		S:                   tx.S.Bytes(),
+		R:                   r,
+		S:                   s,
 	}, nil
 }

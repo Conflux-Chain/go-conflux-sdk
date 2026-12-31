@@ -996,9 +996,11 @@ func (it *ERC777AuthorizedOperatorIterator) Error() error {
 }
 
 // Close terminates the iteration process, releasing any pending underlying
-// resources.
+// resources. There is nothing to release if the logs are not from a subscription.
 func (it *ERC777AuthorizedOperatorIterator) Close() error {
-	it.sub.Unsubscribe()
+	if it.sub != nil {
+		it.sub.Unsubscribe()
+	}
 	return nil
 }
 
@@ -1168,9 +1170,11 @@ func (it *ERC777BurnedIterator) Error() error {
 }
 
 // Close terminates the iteration process, releasing any pending underlying
-// resources.
+// resources. There is nothing to release if the logs are not from a subscription.
 func (it *ERC777BurnedIterator) Close() error {
-	it.sub.Unsubscribe()
+	if it.sub != nil {
+		it.sub.Unsubscribe()
+	}
 	return nil
 }
 
@@ -1343,9 +1347,11 @@ func (it *ERC777MintedIterator) Error() error {
 }
 
 // Close terminates the iteration process, releasing any pending underlying
-// resources.
+// resources. There is nothing to release if the logs are not from a subscription.
 func (it *ERC777MintedIterator) Close() error {
-	it.sub.Unsubscribe()
+	if it.sub != nil {
+		it.sub.Unsubscribe()
+	}
 	return nil
 }
 
@@ -1518,9 +1524,11 @@ func (it *ERC777RevokedOperatorIterator) Error() error {
 }
 
 // Close terminates the iteration process, releasing any pending underlying
-// resources.
+// resources. There is nothing to release if the logs are not from a subscription.
 func (it *ERC777RevokedOperatorIterator) Close() error {
-	it.sub.Unsubscribe()
+	if it.sub != nil {
+		it.sub.Unsubscribe()
+	}
 	return nil
 }
 
@@ -1690,9 +1698,11 @@ func (it *ERC777SentIterator) Error() error {
 }
 
 // Close terminates the iteration process, releasing any pending underlying
-// resources.
+// resources. There is nothing to release if the logs are not from a subscription.
 func (it *ERC777SentIterator) Close() error {
-	it.sub.Unsubscribe()
+	if it.sub != nil {
+		it.sub.Unsubscribe()
+	}
 	return nil
 }
 

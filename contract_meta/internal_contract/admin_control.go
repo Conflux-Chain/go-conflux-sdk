@@ -29,7 +29,11 @@ func NewAdminControl(client sdk.ClientOperator) (ac AdminControl, err error) {
 
 // Destroy destroies contract `contractAddr`.
 func (ac *AdminControl) Destroy(option *types.ContractMethodSendOption, contractAddr types.Address) (types.Hash, error) {
-	return ac.SendTransaction(option, "destroy", contractAddr.MustGetCommonAddress())
+	contractAddrComm, err := toCommonAddress(ac.Client, contractAddr)
+	if err != nil {
+		return "", err
+	}
+	return ac.SendTransaction(option, "destroy", contractAddrComm)
 }
 
 // GetAdmin returns admin of specific contract
@@ -37,8 +41,11 @@ func (ac *AdminControl) GetAdmin(option *types.ContractMethodCallOption, contrac
 	empty := cfxaddress.Address{}
 
 	var tmp *common.Address = &common.Address{}
-	// fmt.Printf("contract addr common address: %x\n", contractAddr.MustGetCommonAddress())
-	err := ac.Call(option, tmp, "getAdmin", contractAddr.MustGetCommonAddress())
+	contractAddrComm, err := toCommonAddress(ac.Client, contractAddr)
+	if err != nil {
+		return empty, err
+	}
+	err = ac.Call(option, tmp, "getAdmin", contractAddrComm)
 	if err != nil {
 		return empty, errors.Wrap(err, "failed to call getAdmin")
 	}
@@ -53,7 +60,15 @@ func (ac *AdminControl) GetAdmin(option *types.ContractMethodCallOption, contrac
 
 // SetAdmin sets the administrator of contract `contractAddr` to `newAdmin`.
 func (ac *AdminControl) SetAdmin(option *types.ContractMethodSendOption, contractAddr types.Address, newAdmin types.Address) (types.Hash, error) {
-	return ac.SendTransaction(option, "setAdmin", contractAddr.MustGetCommonAddress(), newAdmin.MustGetCommonAddress())
+	contractAddrComm, err := toCommonAddress(ac.Client, contractAddr)
+	if err != nil {
+		return "", err
+	}
+	newAdminComm, err := toCommonAddress(ac.Client, newAdmin)
+	if err != nil {
+		return "", err
+	}
+	return ac.SendTransaction(option, "setAdmin", contractAddrComm, newAdminComm)
 }
 
 func getAdminControlAbi() string {

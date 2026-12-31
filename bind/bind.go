@@ -245,11 +245,12 @@ func Bind(types []string, abis []string, bytecodes []string, fsigs []map[string]
 	buffer := new(bytes.Buffer)
 
 	funcs := map[string]interface{}{
-		"bindtype":      bindType[lang],
-		"bindtopictype": bindTopicType[lang],
-		"namedtype":     namedType[lang],
-		"capitalise":    capitalise,
-		"decapitalise":  decapitalise,
+		"bindtype":          bindType[lang],
+		"bindtopictype":     bindTopicType[lang],
+		"bindtopicruletype": bindTopicRuleTypeGo,
+		"namedtype":         namedType[lang],
+		"capitalise":        capitalise,
+		"decapitalise":      decapitalise,
 	}
 	tmpl := template.Must(template.New("").Funcs(funcs).Parse(tmplSource[lang]))
 	if err := tmpl.Execute(buffer, data); err != nil {
@@ -526,21 +527,30 @@ var bindTopicType = map[Lang]func(kind abi.Type, structs map[string]*tmplStruct)
 	LangJava: bindTopicTypeJava,
 }
 
+// isHashedTopic reports whether the topic is the hash of an array or a tuple. According to solidity documentation, indexed
+// event parameters that are not value types are not stored directly, but instead a keccak256-hash of an encoding is stored.
+func isHashedTopic(kind abi.Type) bool {
+	return kind.T == abi.SliceTy || kind.T == abi.ArrayTy || kind.T == abi.TupleTy
+}
+
+// bindTopicRuleTypeGo converts a Solidity topic type to the Go one for filtering logs. It is the same as simple types,
+// except that arrays and structs are filtered by their hashes. Strings and bytes are hashed when making topics.
+func bindTopicRuleTypeGo(kind abi.Type, structs map[string]*tmplStruct) string {
+	if isHashedTopic(kind) {
+		return "common.Hash"
+	}
+	return bindTypeGo(kind, structs)
+}
+
 // bindTopicTypeGo converts a Solidity topic type to a Go one. It is almost the same
 // functionality as for simple types, but dynamic types get converted to hashes.
 func bindTopicTypeGo(kind abi.Type, structs map[string]*tmplStruct) string {
-	bound := bindTypeGo(kind, structs)
-
-	// todo(rjl493456442) according solidity documentation, indexed event
-	// parameters that are not value types i.e. arrays and structs are not
-	// stored directly but instead a keccak256-hash of an encoding is stored.
-	//
-	// We only convert stringS and bytes to hash, still need to deal with
-	// array(both fixed-size and dynamic-size) and struct.
-	if bound == "string" || bound == "[]byte" {
-		bound = "common.Hash"
+	switch kind.T {
+	case abi.StringTy, abi.BytesTy:
+		return "common.Hash"
+	default:
+		return bindTopicRuleTypeGo(kind, structs)
 	}
-	return bound
 }
 
 // bindTopicTypeJava converts a Solidity topic type to a Java one. It is almost the same

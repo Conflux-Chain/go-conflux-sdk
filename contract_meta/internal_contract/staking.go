@@ -30,7 +30,11 @@ func NewStaking(client sdk.ClientOperator) (s Staking, err error) {
 // GetStakingBalance returns user's staking balance
 func (ac *Staking) GetStakingBalance(option *types.ContractMethodCallOption, user types.Address) (*big.Int, error) {
 	var tmp *big.Int = new(big.Int)
-	err := ac.Call(option, &tmp, "getStakingBalance", user.MustGetCommonAddress())
+	userComm, err := toCommonAddress(ac.Client, user)
+	if err != nil {
+		return nil, err
+	}
+	err = ac.Call(option, &tmp, "getStakingBalance", userComm)
 	if err != nil {
 		return nil, err
 	}
@@ -42,7 +46,11 @@ func (ac *Staking) GetStakingBalance(option *types.ContractMethodCallOption, use
 // will return current locked staking balance.
 func (ac *Staking) GetLockedStakingBalance(option *types.ContractMethodCallOption, user types.Address, blockNumber *big.Int) (*big.Int, error) {
 	var tmp *big.Int = new(big.Int)
-	err := ac.Call(option, &tmp, "getLockedStakingBalance", user.MustGetCommonAddress(), blockNumber)
+	userComm, err := toCommonAddress(ac.Client, user)
+	if err != nil {
+		return nil, err
+	}
+	err = ac.Call(option, &tmp, "getLockedStakingBalance", userComm, blockNumber)
 	if err != nil {
 		return nil, err
 	}
@@ -52,7 +60,11 @@ func (ac *Staking) GetLockedStakingBalance(option *types.ContractMethodCallOptio
 // GetVotePower returns user's vote power staking balance at given blockNumber
 func (ac *Staking) GetVotePower(option *types.ContractMethodCallOption, user types.Address, blockNumber *big.Int) (*big.Int, error) {
 	var tmp *big.Int = new(big.Int)
-	err := ac.Call(option, &tmp, "getVotePower", user.MustGetCommonAddress(), blockNumber)
+	userComm, err := toCommonAddress(ac.Client, user)
+	if err != nil {
+		return nil, err
+	}
+	err = ac.Call(option, &tmp, "getVotePower", userComm, blockNumber)
 	if err != nil {
 		return nil, err
 	}

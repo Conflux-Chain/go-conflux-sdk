@@ -1,14 +1,17 @@
 package types
 
 import (
+	"crypto/ecdsa"
 	"encoding/hex"
 	"fmt"
 	"github.com/Conflux-Chain/go-conflux-sdk/utils"
+	"math/big"
 	"testing"
 
 	"github.com/Conflux-Chain/go-conflux-sdk/types/cfxaddress"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
+	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/status-im/keycard-go/hexutils"
 	"github.com/stretchr/testify/assert"
 )
@@ -339,4 +342,99 @@ func TestTemp2(t *testing.T) {
 	}
 	j, _ = utils.JsonMarshal(tx.UnsignedTransaction)
 	fmt.Println(string(j))
+}
+
+func newSignedTx(t *testing.T, key *ecdsa.PrivateKey, nonce int64) SignedTransaction {
+	to := cfxaddress.MustNewFromHex("0x1cad0b19bb29d4674531d6f115237e16afce377d", 1)
+	tx := UnsignedTransaction{
+		UnsignedTransactionBase: UnsignedTransactionBase{
+			Nonce:        NewBigInt(uint64(nonce)),
+			GasPrice:     NewBigInt(1),
+			Gas:          NewBigInt(21000),
+			Value:        NewBigInt(1),
+			StorageLimit: NewUint64(0),
+			EpochHeight:  NewUint64(1),
+			ChainID:      NewUint(1),
+		},
+		To: &to,
+	}
+	hash, err := tx.Hash()
+	assert.NoError(t, err)
+	sig, err := crypto.Sign(hash, key)
+	assert.NoError(t, err)
+	return SignedTransaction{UnsignedTransaction: tx, R: sig[:32], S: sig[32:64], V: sig[64]}
+}
+
+// About 1/128 of the signatures have R or S with leading zeros.
+func TestSenderOfDecodedTransaction(t *testing.T) {
+	key, err := crypto.ToECDSA(common.LeftPadBytes([]byte{1}, 32))
+	assert.NoError(t, err)
+
+	leadingZeros := 0
+	for nonce := int64(0); nonce < 1000; nonce++ {
+		tx := newSignedTx(t, key, nonce)
+		expect, err := tx.Sender(1)
+		assert.NoError(t, err)
+
+		encoded, err := tx.Encode()
+		assert.NoError(t, err)
+		var decoded SignedTransaction
+		assert.NoError(t, decoded.Decode(encoded, 1))
+		assert.Equal(t, tx.Signature(), decoded.Signature())
+		actual, err := decoded.Sender(1)
+		assert.NoError(t, err)
+		assert.Equal(t, expect, actual)
+
+		if tx.R[0] == 0 || tx.S[0] == 0 {
+			leadingZeros++
+		}
+	}
+	assert.NotZero(t, leadingZeros)
+}
+
+func TestSignatureDoesNotChangeTransaction(t *testing.T) {
+	r := append(make([]byte, 0, 100), common.LeftPadBytes([]byte{1}, 32)...)
+	tx := SignedTransaction{R: r, S: common.LeftPadBytes([]byte{2}, 32), V: 1}
+	assert.Len(t, tx.Signature(), 65)
+	assert.Equal(t, make([]byte, 68), r[32:100])
+}
+
+func TestSenderRejectsNonCanonicalSignature(t *testing.T) {
+	key, err := crypto.ToECDSA(common.LeftPadBytes([]byte{1}, 32))
+	assert.NoError(t, err)
+	tx := newSignedTx(t, key, 0)
+	expect, err := tx.Sender(1)
+	assert.NoError(t, err)
+
+	// (R, N-S, V^1) is recovered to the same public key
+	highS := tx
+	highS.S = new(big.Int).Sub(crypto.S256().Params().N, new(big.Int).SetBytes(tx.S)).Bytes()
+	highS.V ^= 1
+	hash, err := tx.UnsignedTransaction.Hash()
+	assert.NoError(t, err)
+	pub, err := crypto.SigToPub(hash, highS.Signature())
+	assert.NoError(t, err)
+	assert.Equal(t, key.PublicKey, *pub)
+
+	invalidV := tx
+	invalidV.V = 2
+	for _, invalid := range []SignedTransaction{highS, invalidV, {UnsignedTransaction: tx.UnsignedTransaction}} {
+		_, err = invalid.Sender(1)
+		assert.ErrorContains(t, err, "invalid signature values")
+	}
+
+	// the last byte of R is moved to S, the concatenated signature is not changed
+	shifted := tx
+	shifted.R = tx.R[:31]
+	shifted.S = append([]byte{tx.R[31]}, tx.S...)
+	_, err = shifted.Sender(1)
+	assert.Error(t, err)
+	encoded, err := shifted.Encode()
+	assert.NoError(t, err)
+	var decoded SignedTransaction
+	assert.ErrorContains(t, decoded.Decode(encoded, 1), "should not be longer than 32 bytes")
+
+	sender, err := tx.Sender(1)
+	assert.NoError(t, err)
+	assert.Equal(t, expect, sender)
 }

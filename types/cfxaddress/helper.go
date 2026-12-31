@@ -1,8 +1,10 @@
 package cfxaddress
 
-// FormatAddressStrToHex format hex or base32 address to hex string
+import "strings"
+
+// FormatAddressStrToHex format hex or base32 address to hex string, and panics if address is neither of them.
 func FormatAddressStrToHex(address string) string {
-	if address == "" || address[0:2] == "0x" {
+	if address == "" || strings.HasPrefix(address, "0x") {
 		return address
 	}
 	cfxAddr := MustNewFromBase32(address)

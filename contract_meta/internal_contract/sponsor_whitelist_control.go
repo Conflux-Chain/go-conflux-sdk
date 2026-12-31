@@ -31,7 +31,11 @@ func NewSponsor(client sdk.ClientOperator) (s Sponsor, err error) {
 // GetSponsorForGas gets gas sponsor address of specific contract
 func (s *Sponsor) GetSponsorForGas(option *types.ContractMethodCallOption, contractAddr types.Address) (address types.Address, err error) {
 	var tmp *common.Address = &common.Address{}
-	err = s.Call(option, tmp, "getSponsorForGas", contractAddr.MustGetCommonAddress())
+	contractAddrComm, err := toCommonAddress(s.Client, contractAddr)
+	if err != nil {
+		return address, err
+	}
+	err = s.Call(option, tmp, "getSponsorForGas", contractAddrComm)
 	if err != nil {
 		return
 	}
@@ -43,7 +47,11 @@ func (s *Sponsor) GetSponsorForGas(option *types.ContractMethodCallOption, contr
 // GetSponsoredBalanceForGas gets current Sponsored Balance for gas
 func (s *Sponsor) GetSponsoredBalanceForGas(option *types.ContractMethodCallOption, contractAddr types.Address) (*big.Int, error) {
 	balance := big.NewInt(0)
-	err := s.Call(option, &balance, "getSponsoredBalanceForGas", contractAddr.MustGetCommonAddress())
+	contractAddrComm, err := toCommonAddress(s.Client, contractAddr)
+	if err != nil {
+		return nil, err
+	}
+	err = s.Call(option, &balance, "getSponsoredBalanceForGas", contractAddrComm)
 	if err != nil {
 		return nil, err
 	}
@@ -53,7 +61,11 @@ func (s *Sponsor) GetSponsoredBalanceForGas(option *types.ContractMethodCallOpti
 // GetSponsoredGasFeeUpperBound gets current Sponsored Gas fee upper bound
 func (s *Sponsor) GetSponsoredGasFeeUpperBound(option *types.ContractMethodCallOption, contractAddr types.Address) (*big.Int, error) {
 	gasFee := big.NewInt(0)
-	err := s.Call(option, &gasFee, "getSponsoredGasFeeUpperBound", contractAddr.MustGetCommonAddress())
+	contractAddrComm, err := toCommonAddress(s.Client, contractAddr)
+	if err != nil {
+		return nil, err
+	}
+	err = s.Call(option, &gasFee, "getSponsoredGasFeeUpperBound", contractAddrComm)
 	if err != nil {
 		return nil, err
 	}
@@ -63,7 +75,11 @@ func (s *Sponsor) GetSponsoredGasFeeUpperBound(option *types.ContractMethodCallO
 // GetSponsorForCollateral gets collateral sponsor address
 func (s *Sponsor) GetSponsorForCollateral(option *types.ContractMethodCallOption, contractAddr types.Address) (address types.Address, err error) {
 	var sponsor *common.Address = &common.Address{}
-	err = s.Call(option, sponsor, "getSponsorForCollateral", contractAddr.MustGetCommonAddress())
+	contractAddrComm, err := toCommonAddress(s.Client, contractAddr)
+	if err != nil {
+		return address, err
+	}
+	err = s.Call(option, sponsor, "getSponsorForCollateral", contractAddrComm)
 	if err != nil {
 		return
 	}
@@ -75,7 +91,11 @@ func (s *Sponsor) GetSponsorForCollateral(option *types.ContractMethodCallOption
 // GetSponsoredBalanceForCollateral gets current Sponsored Balance for collateral
 func (s *Sponsor) GetSponsoredBalanceForCollateral(option *types.ContractMethodCallOption, contractAddr types.Address) (*big.Int, error) {
 	sponsoredBalance := big.NewInt(0)
-	err := s.Call(option, &sponsoredBalance, "getSponsoredBalanceForCollateral", contractAddr.MustGetCommonAddress())
+	contractAddrComm, err := toCommonAddress(s.Client, contractAddr)
+	if err != nil {
+		return nil, err
+	}
+	err = s.Call(option, &sponsoredBalance, "getSponsoredBalanceForCollateral", contractAddrComm)
 	if err != nil {
 		return nil, err
 	}
@@ -85,7 +105,15 @@ func (s *Sponsor) GetSponsoredBalanceForCollateral(option *types.ContractMethodC
 // IsWhitelisted checks if a user is in a contract's whitelist
 func (s *Sponsor) IsWhitelisted(option *types.ContractMethodCallOption, contractAddr types.Address, userAddr types.Address) (bool, error) {
 	sponsoredBalance := false
-	err := s.Call(option, &sponsoredBalance, "isWhitelisted", contractAddr.MustGetCommonAddress(), userAddr.MustGetCommonAddress())
+	contractAddrComm, err := toCommonAddress(s.Client, contractAddr)
+	if err != nil {
+		return false, err
+	}
+	userAddrComm, err := toCommonAddress(s.Client, userAddr)
+	if err != nil {
+		return false, err
+	}
+	err = s.Call(option, &sponsoredBalance, "isWhitelisted", contractAddrComm, userAddrComm)
 	if err != nil {
 		return false, err
 	}
@@ -95,7 +123,11 @@ func (s *Sponsor) IsWhitelisted(option *types.ContractMethodCallOption, contract
 // IsAllWhitelisted checks if all users are in a contract's whitelist
 func (s *Sponsor) IsAllWhitelisted(option *types.ContractMethodCallOption, contractAddr types.Address) (bool, error) {
 	result := false
-	err := s.Call(option, &result, "isAllWhitelisted", contractAddr.MustGetCommonAddress())
+	contractAddrComm, err := toCommonAddress(s.Client, contractAddr)
+	if err != nil {
+		return false, err
+	}
+	err = s.Call(option, &result, "isAllWhitelisted", contractAddrComm)
 	if err != nil {
 		return false, err
 	}
@@ -104,7 +136,11 @@ func (s *Sponsor) IsAllWhitelisted(option *types.ContractMethodCallOption, contr
 
 func (s *Sponsor) GetAvailableStoragePoints(option *types.ContractMethodCallOption, address types.Address) (*big.Int, error) {
 	var result *big.Int
-	err := s.Call(option, &result, "getAvailableStoragePoints", address.MustGetCommonAddress())
+	addressComm, err := toCommonAddress(s.Client, address)
+	if err != nil {
+		return nil, err
+	}
+	err = s.Call(option, &result, "getAvailableStoragePoints", addressComm)
 	if err != nil {
 		return nil, err
 	}
@@ -113,30 +149,46 @@ func (s *Sponsor) GetAvailableStoragePoints(option *types.ContractMethodCallOpti
 
 // AddPrivilegeByAdmin for admin adds user to whitelist
 func (s *Sponsor) AddPrivilegeByAdmin(option *types.ContractMethodSendOption, contractAddr types.Address, userAddresses []types.Address) (types.Hash, error) {
-	userAddressesComm := make([]common.Address, 0)
-	for _, v := range userAddresses {
-		userAddressesComm = append(userAddressesComm, v.MustGetCommonAddress())
+	userAddressesComm, err := toCommonAddresses(s.Client, userAddresses...)
+	if err != nil {
+		return "", err
 	}
-	return s.SendTransaction(option, "addPrivilegeByAdmin", contractAddr.MustGetCommonAddress(), userAddressesComm)
+	contractAddrComm, err := toCommonAddress(s.Client, contractAddr)
+	if err != nil {
+		return "", err
+	}
+	return s.SendTransaction(option, "addPrivilegeByAdmin", contractAddrComm, userAddressesComm)
 }
 
 // RemovePrivilegeByAdmin for admin removes user from whitelist
 func (s *Sponsor) RemovePrivilegeByAdmin(option *types.ContractMethodSendOption, contractAddr types.Address, userAddresses []types.Address) (types.Hash, error) {
-	userAddressesComm := make([]common.Address, 0)
-	for _, v := range userAddresses {
-		userAddressesComm = append(userAddressesComm, v.MustGetCommonAddress())
+	userAddressesComm, err := toCommonAddresses(s.Client, userAddresses...)
+	if err != nil {
+		return "", err
 	}
-	return s.SendTransaction(option, "removePrivilegeByAdmin", contractAddr.MustGetCommonAddress(), userAddressesComm)
+	contractAddrComm, err := toCommonAddress(s.Client, contractAddr)
+	if err != nil {
+		return "", err
+	}
+	return s.SendTransaction(option, "removePrivilegeByAdmin", contractAddrComm, userAddressesComm)
 }
 
 // SetSponsorForGas for someone sponsor the gas cost for contract `contractAddr` with an `upper_bound` for a single transaction, it is payable
 func (s *Sponsor) SetSponsorForGas(option *types.ContractMethodSendOption, contractAddr types.Address, upperBound *big.Int) (types.Hash, error) {
-	return s.SendTransaction(option, "setSponsorForGas", contractAddr.MustGetCommonAddress(), upperBound)
+	contractAddrComm, err := toCommonAddress(s.Client, contractAddr)
+	if err != nil {
+		return "", err
+	}
+	return s.SendTransaction(option, "setSponsorForGas", contractAddrComm, upperBound)
 }
 
 // SetSponsorForCollateral for someone sponsor the storage collateral for contract `contractAddr`, it is payable
 func (s *Sponsor) SetSponsorForCollateral(option *types.ContractMethodSendOption, contractAddr types.Address) (types.Hash, error) {
-	return s.SendTransaction(option, "setSponsorForCollateral", contractAddr.MustGetCommonAddress())
+	contractAddrComm, err := toCommonAddress(s.Client, contractAddr)
+	if err != nil {
+		return "", err
+	}
+	return s.SendTransaction(option, "setSponsorForCollateral", contractAddrComm)
 }
 
 func getSponsorAbi() string {
@@ -238,6 +290,25 @@ func getSponsorAbi() string {
                 }
             ],
             "name": "getSponsoredBalanceForGas",
+            "outputs": [
+                {
+                    "internalType": "uint256",
+                    "name": "",
+                    "type": "uint256"
+                }
+            ],
+            "stateMutability": "view",
+            "type": "function"
+        },
+        {
+            "inputs": [
+                {
+                    "internalType": "address",
+                    "name": "contractAddr",
+                    "type": "address"
+                }
+            ],
+            "name": "getAvailableStoragePoints",
             "outputs": [
                 {
                     "internalType": "uint256",

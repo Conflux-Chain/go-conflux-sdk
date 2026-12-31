@@ -41,7 +41,10 @@ func (a *Address) Equals(target *Address) bool {
 	return reflect.DeepEqual(a, target)
 }
 
-// New create conflux address by base32 string or hex40 string, if base32OrHex is base32 and networkID is passed it will create cfx Address use networkID.
+// New create conflux address by base32 string or hex40 string. If base32OrHex is base32 and networkID is passed, it returns
+// error if the network of base32OrHex is different from networkID. The networkID 0 means unspecified, and matches any network.
+//
+// To convert an address to another network on purpose, use NewFromHex with the hex address and the network ID.
 func New(base32OrHex string, networkID ...uint32) (Address, error) {
 	hexPattern := `(?i)^0x[a-f0-9]{40}$`
 	base32Pattern := `(?i)^(cfx|cfxtest|net\d+):(type\.user:|type\.builtin:|type\.contract:|type\.null:|)\w{42}$`
@@ -64,10 +67,9 @@ func New(base32OrHex string, networkID ...uint32) (Address, error) {
 		if err != nil {
 			return Address{}, errors.Wrapf(err, "Failed to new address from base32 string %v", base32OrHex)
 		}
-		if _networkID != 0 && addr.GetNetworkID() != _networkID {
-			addr, err = NewFromHex(addr.GetHexAddress(), _networkID)
-			if err != nil {
-				return Address{}, errors.Wrapf(err, "Failed to new address from hex %v networkID %v", addr.GetHexAddress(), _networkID)
+		if _networkID != 0 {
+			if err := addr.CompleteByNetworkID(_networkID); err != nil {
+				return Address{}, errors.Wrapf(err, "Failed to new address from base32 string %v networkID %v", base32OrHex, _networkID)
 			}
 		}
 		return addr, nil
@@ -75,8 +77,7 @@ func New(base32OrHex string, networkID ...uint32) (Address, error) {
 	return Address{}, errors.Errorf("Input %v need be base32 string or hex40 string,", base32OrHex)
 }
 
-// MustNew create conflux address by base32 string or hex40 string, if base32OrHex is base32 and networkID is setted it will check if networkID match,
-// it will painc if error occured.
+// MustNew create conflux address by base32 string or hex40 string, and panics if error occurred, see New for details.
 func MustNew(base32OrHex string, networkID ...uint32) Address {
 	address, err := New(base32OrHex, networkID...)
 	if err != nil {
@@ -118,6 +119,10 @@ func NewFromBase32(base32Str string) (cfxAddress Address, err error) {
 		return cfxAddress, errors.Wrapf(err, "failed to get hex address by body %v", cfxAddress.body)
 	}
 
+	if err = checkCanonicalBody(cfxAddress.body, hexAddress); err != nil {
+		return cfxAddress, errors.Wrapf(err, "invalid base32 string %v", base32Str)
+	}
+
 	cfxAddress.addressType, err = CalcAddressType(hexAddress)
 	if err != nil {
 		return cfxAddress, errors.Wrapf(err, "failed to calc address type of %x", hexAddress)
@@ -146,6 +151,23 @@ func NewFromBase32(base32Str string) (cfxAddress Address, err error) {
 	}
 
 	return
+}
+
+// checkCanonicalBody returns error if the body is not the one encoded from hexAddress, which means the version byte or
+// the padding bits are not 0. Otherwise an account has several valid base32 addresses.
+func checkCanonicalBody(body Body, hexAddress []byte) error {
+	versionByte, err := CalcVersionByte(hexAddress)
+	if err != nil {
+		return errors.Wrapf(err, "failed to calculate version type of %x", hexAddress)
+	}
+	canonical, err := NewBodyByHexAddress(versionByte, hexAddress)
+	if err != nil {
+		return errors.Wrapf(err, "failed to create body by version byte %v and hex address %x", versionByte, hexAddress)
+	}
+	if body != canonical {
+		return errors.Errorf("the version byte and padding bits must be 0, expect body %v, actual %v", canonical, body)
+	}
+	return nil
 }
 
 // NewFromHex creates address by hex address string with networkID
@@ -284,7 +306,8 @@ func (a *Address) GetNetworkID() uint32 {
 	return id
 }
 
-// MustGetCommonAddress returns common address and panic if error
+// MustGetCommonAddress returns common address and panic if error. The network is dropped, so call CompleteByClient or
+// CompleteByNetworkID before it to check the network, for example when the address is an argument of a contract method.
 func (a *Address) MustGetCommonAddress() common.Address {
 	addr, _, err := a.ToCommon()
 	utils.PanicIfErrf(err, "failed to get common address of %v", a)

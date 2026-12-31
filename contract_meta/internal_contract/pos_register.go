@@ -41,13 +41,11 @@ func getPoSRegisterAddress(client sdk.ClientOperator) (types.Address, error) {
 
 // =================== calls ==================
 
+// ReadVote always returns error, because the PoSRegister contract has no such method.
+//
+// Deprecated: use ParamsControl.ReadVote instead.
 func (p *PoSRegister) ReadVote(opts *types.ContractMethodCallOption, addr types.Address) ([]ParamsControlVote, error) {
-	out := []ParamsControlVote{}
-	err := p.Call(opts, &out, "readVote", addr.MustGetCommonAddress())
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
+	return nil, errors.New("the PoSRegister contract has no method readVote, use ParamsControl.ReadVote instead")
 }
 
 // GetVotes is a free data retrieval call binding the contract method 0x4c051100.

@@ -111,6 +111,11 @@ func (contract *Contract) SendTransaction(option *types.ContractMethodSendOption
 		return "", errors.Wrap(err, "failed to encode call data")
 	}
 
+	// A transaction without receiver creates a contract
+	if contract.Address == nil {
+		return "", errors.New("contract address is not specified")
+	}
+
 	tx := new(types.UnsignedTransaction)
 	if option != nil {
 		tx.UnsignedTransactionBase = types.UnsignedTransactionBase(*option)

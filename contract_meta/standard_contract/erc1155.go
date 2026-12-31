@@ -669,9 +669,11 @@ func (it *ERC1155ApprovalForAllIterator) Error() error {
 }
 
 // Close terminates the iteration process, releasing any pending underlying
-// resources.
+// resources. There is nothing to release if the logs are not from a subscription.
 func (it *ERC1155ApprovalForAllIterator) Close() error {
-	it.sub.Unsubscribe()
+	if it.sub != nil {
+		it.sub.Unsubscribe()
+	}
 	return nil
 }
 
@@ -842,9 +844,11 @@ func (it *ERC1155TransferBatchIterator) Error() error {
 }
 
 // Close terminates the iteration process, releasing any pending underlying
-// resources.
+// resources. There is nothing to release if the logs are not from a subscription.
 func (it *ERC1155TransferBatchIterator) Close() error {
-	it.sub.Unsubscribe()
+	if it.sub != nil {
+		it.sub.Unsubscribe()
+	}
 	return nil
 }
 
@@ -1025,9 +1029,11 @@ func (it *ERC1155TransferSingleIterator) Error() error {
 }
 
 // Close terminates the iteration process, releasing any pending underlying
-// resources.
+// resources. There is nothing to release if the logs are not from a subscription.
 func (it *ERC1155TransferSingleIterator) Close() error {
-	it.sub.Unsubscribe()
+	if it.sub != nil {
+		it.sub.Unsubscribe()
+	}
 	return nil
 }
 
@@ -1208,9 +1214,11 @@ func (it *ERC1155URIIterator) Error() error {
 }
 
 // Close terminates the iteration process, releasing any pending underlying
-// resources.
+// resources. There is nothing to release if the logs are not from a subscription.
 func (it *ERC1155URIIterator) Close() error {
-	it.sub.Unsubscribe()
+	if it.sub != nil {
+		it.sub.Unsubscribe()
+	}
 	return nil
 }
 
