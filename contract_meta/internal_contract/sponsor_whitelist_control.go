@@ -308,6 +308,25 @@ func getSponsorAbi() string {
                     "type": "address"
                 }
             ],
+            "name": "getAvailableStoragePoints",
+            "outputs": [
+                {
+                    "internalType": "uint256",
+                    "name": "",
+                    "type": "uint256"
+                }
+            ],
+            "stateMutability": "view",
+            "type": "function"
+        },
+        {
+            "inputs": [
+                {
+                    "internalType": "address",
+                    "name": "contractAddr",
+                    "type": "address"
+                }
+            ],
             "name": "getSponsoredGasFeeUpperBound",
             "outputs": [
                 {

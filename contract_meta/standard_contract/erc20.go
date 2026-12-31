@@ -598,9 +598,11 @@ func (it *ERC20ApprovalIterator) Error() error {
 }
 
 // Close terminates the iteration process, releasing any pending underlying
-// resources.
+// resources. There is nothing to release if the logs are not from a subscription.
 func (it *ERC20ApprovalIterator) Close() error {
-	it.sub.Unsubscribe()
+	if it.sub != nil {
+		it.sub.Unsubscribe()
+	}
 	return nil
 }
 
@@ -771,9 +773,11 @@ func (it *ERC20TransferIterator) Error() error {
 }
 
 // Close terminates the iteration process, releasing any pending underlying
-// resources.
+// resources. There is nothing to release if the logs are not from a subscription.
 func (it *ERC20TransferIterator) Close() error {
-	it.sub.Unsubscribe()
+	if it.sub != nil {
+		it.sub.Unsubscribe()
+	}
 	return nil
 }
 

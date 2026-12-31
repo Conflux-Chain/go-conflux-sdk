@@ -1,6 +1,7 @@
 package internalcontract
 
 import (
+	"bytes"
 	"encoding/json"
 	"math/big"
 	"testing"
@@ -9,6 +10,9 @@ import (
 	"github.com/Conflux-Chain/go-conflux-sdk/internal/mockrpc"
 	"github.com/Conflux-Chain/go-conflux-sdk/types"
 	"github.com/Conflux-Chain/go-conflux-sdk/types/cfxaddress"
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/common/hexutil"
+	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -94,8 +98,6 @@ func TestArgumentsOfOtherNetwork(t *testing.T) {
 	assert.NoError(t, err)
 	params, err := NewParamsControl(client)
 	assert.NoError(t, err)
-	pos, err := NewPoSRegister(client)
-	assert.NoError(t, err)
 	sponsor, err := NewSponsor(client)
 	assert.NoError(t, err)
 
@@ -117,7 +119,6 @@ func TestArgumentsOfOtherNetwork(t *testing.T) {
 		"MappedBalance":                    func(a, _ address) error { return drop(cross.MappedBalance(nil, a)) },
 		"MappedNonce":                      func(a, _ address) error { return drop(cross.MappedNonce(nil, a)) },
 		"ReadVote":                         func(a, _ address) error { return drop(params.ReadVote(nil, a)) },
-		"PoSRegister.ReadVote":             func(a, _ address) error { return drop(pos.ReadVote(nil, a)) },
 		"GetSponsorForGas":                 func(a, _ address) error { return drop(sponsor.GetSponsorForGas(nil, a)) },
 		"GetSponsoredBalanceForGas":        func(a, _ address) error { return drop(sponsor.GetSponsoredBalanceForGas(nil, a)) },
 		"GetSponsoredGasFeeUpperBound":     func(a, _ address) error { return drop(sponsor.GetSponsoredGasFeeUpperBound(nil, a)) },
@@ -155,4 +156,63 @@ func TestArgumentsOfOtherNetwork(t *testing.T) {
 	}
 	assert.NotZero(t, called)
 	assert.Equal(t, cfxaddress.MustNewFromHex(hex), unspecified)
+}
+
+// The calldata must be accepted by the node, of which the methods are defined at
+// https://github.com/Conflux-Chain/conflux-rust/tree/master/internal_contract/contracts
+func TestMethodsMissingInABI(t *testing.T) {
+	word := func(value int64) []byte { return common.BigToHash(big.NewInt(value)).Bytes() }
+	calldata := func(signature string, args ...[]byte) []byte {
+		return append(crypto.Keccak256([]byte(signature))[:4], bytes.Join(args, nil)...)
+	}
+	var data []byte
+	node := mockrpc.New(t, 1, 1)
+	node.Handle("cfx_call", func(params []json.RawMessage) (interface{}, error) {
+		var request types.CallRequest
+		assert.NoError(t, json.Unmarshal(params[0], &request))
+		data = hexutil.MustDecode(*request.Data)
+		return hexutil.Encode(word(9)), nil
+	})
+	node.Handle("cfx_sendRawTransaction", func(params []json.RawMessage) (interface{}, error) {
+		var raw hexutil.Bytes
+		assert.NoError(t, json.Unmarshal(params[0], &raw))
+		var tx types.SignedTransaction
+		assert.NoError(t, tx.Decode(raw, 1))
+		data = tx.UnsignedTransaction.Data
+		return "0x1111111111111111111111111111111111111111111111111111111111111111", nil
+	})
+	node.Return("txpool_nextNonce", "0x7")
+	client := sdk.MustNewClient(node.URL)
+	client.SetAccountManager(sdk.NewPrivatekeyAccountManager([]string{"0x0101010101010101010101010101010101010101010101010101010101010101"}, 1))
+
+	params, err := NewParamsControl(client)
+	assert.NoError(t, err)
+	round, err := params.CurrentRound(nil)
+	assert.NoError(t, err)
+	assert.Equal(t, uint64(9), round)
+	assert.Equal(t, calldata("currentRound()"), data)
+	stake, err := params.PosStakeForVotes(nil, 3)
+	assert.NoError(t, err)
+	assert.Equal(t, big.NewInt(9), stake)
+	assert.Equal(t, calldata("posStakeForVotes(uint64)", word(3)), data)
+
+	address := cfxaddress.MustNewFromHex("0x8000000000000000000000000000000000000001", 1)
+	sponsor, err := NewSponsor(client)
+	assert.NoError(t, err)
+	points, err := sponsor.GetAvailableStoragePoints(nil, address)
+	assert.NoError(t, err)
+	assert.Equal(t, big.NewInt(9), points)
+	assert.Equal(t, calldata("getAvailableStoragePoints(address)", common.LeftPadBytes(address.MustGetCommonAddress().Bytes(), 32)), data)
+
+	cross, err := NewCrossSpaceCall(client)
+	assert.NoError(t, err)
+	option := &types.ContractMethodSendOption{Gas: types.NewBigInt(100000), StorageLimit: types.NewUint64(0), GasPrice: types.NewBigInt(1)}
+	_, err = cross.DeployEip1820(option)
+	assert.NoError(t, err)
+	assert.Equal(t, calldata("deployEip1820()"), data)
+
+	pos, err := NewPoSRegister(client)
+	assert.NoError(t, err)
+	_, err = pos.ReadVote(nil, address)
+	assert.ErrorContains(t, err, "ParamsControl.ReadVote")
 }

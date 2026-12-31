@@ -118,6 +118,7 @@ func TestGeneratedCodeCompiles(t *testing.T) {
 	for _, field := range []string{"Items", "Pair", "Point", "Text"} {
 		assert.Regexp(t, field+` +common\.Hash`, codes["hashed"])
 	}
+	assert.Equal(t, 3, strings.Count(codes["hashed"], "if it.sub != nil {"))
 	assert.Contains(t, codes["hashed"], "items []common.Hash, pair []common.Hash, point []common.Hash, text []string")
 	for _, code := range codes {
 		assert.Contains(t, code, "bind.DecodeBytecode(")

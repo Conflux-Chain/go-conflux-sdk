@@ -605,9 +605,11 @@ var (
 			return it.fail
 		}
 		// Close terminates the iteration process, releasing any pending underlying
-		// resources.
+		// resources. There is nothing to release if the logs are not from a subscription.
 		func (it *{{$contract.Type}}{{.Normalized.Name}}Iterator) Close() error {
-			it.sub.Unsubscribe()
+			if it.sub != nil {
+				it.sub.Unsubscribe()
+			}
 			return nil
 		}
 
