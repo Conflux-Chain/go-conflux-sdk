@@ -21,16 +21,35 @@ type PrivatekeyAccountManager struct {
 	networkID   uint32
 }
 
+// NewPrivatekeyAccountManager creates an account manager by private keys.
+//
+// Deprecated: the invalid private keys are skipped, so the default account may be different from the expected one.
+// Use NewPrivatekeyAccountManagerWithError instead.
 func NewPrivatekeyAccountManager(privateKeys []string, networkID uint32) *PrivatekeyAccountManager {
-	p := &PrivatekeyAccountManager{
-		networkID:   networkID,
-		accountsMap: make(map[string]*ecdsa.PrivateKey),
-	}
-
+	p := newPrivatekeyAccountManager(networkID)
 	for _, k := range privateKeys {
 		p.ImportKey(k, "")
 	}
 	return p
+}
+
+// NewPrivatekeyAccountManagerWithError creates an account manager by private keys, and returns error if any of them is
+// invalid. The first one is the default account.
+func NewPrivatekeyAccountManagerWithError(privateKeys []string, networkID uint32) (*PrivatekeyAccountManager, error) {
+	p := newPrivatekeyAccountManager(networkID)
+	for i, k := range privateKeys {
+		if _, err := p.ImportKey(k, ""); err != nil {
+			return nil, errors.Wrapf(err, "failed to import the private key at index %v", i)
+		}
+	}
+	return p, nil
+}
+
+func newPrivatekeyAccountManager(networkID uint32) *PrivatekeyAccountManager {
+	return &PrivatekeyAccountManager{
+		networkID:   networkID,
+		accountsMap: make(map[string]*ecdsa.PrivateKey),
+	}
 }
 
 func (p *PrivatekeyAccountManager) Create(passphrase string) (types.Address, error) {

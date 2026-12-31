@@ -84,3 +84,28 @@ func TestLockAccount(t *testing.T) {
 
 	assert.Error(t, am.Lock(cfxaddress.MustNewFromHex("0x15359711FDDfe27c6009F63C9E0A5d26cC78ED44")))
 }
+
+func TestDeleteUnlockedAccount(t *testing.T) {
+	const key = "0x0202020202020202020202020202020202020202020202020202020202020202"
+	am := NewAccountManager(t.TempDir(), 1)
+	address, err := am.ImportKey(key, "123")
+	assert.NoError(t, err)
+	assert.NoError(t, am.Unlock(address, "123"))
+
+	// the account is still available if failed to delete
+	assert.Error(t, am.Delete(address, "wrong"))
+	_, err = am.SignTransaction(newTxForSign(address))
+	assert.NoError(t, err)
+
+	assert.NoError(t, am.Delete(address, "123"))
+	_, err = am.SignTransaction(newTxForSign(address))
+	assert.Error(t, err)
+	assert.False(t, am.Contains(address))
+	assert.Empty(t, am.List())
+
+	// it's locked after importing again
+	_, err = am.ImportKey(key, "123")
+	assert.NoError(t, err)
+	_, err = am.SignTransaction(newTxForSign(address))
+	assert.Error(t, err)
+}

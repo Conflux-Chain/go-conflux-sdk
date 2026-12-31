@@ -139,19 +139,19 @@ var (
 
 {{range $contract := .Contracts}}
 	// {{.Type}}ABI is the input ABI used to generate the binding from.
-	const {{.Type}}ABI = "{{.InputABI}}"
+	const {{.Type}}ABI = {{printf "%q" .InputABI}}
 
 	{{if $contract.FuncSigs}}
 		// {{.Type}}FuncSigs maps the 4-byte function signature to its string representation.
 		var {{.Type}}FuncSigs = map[string]string{
-			{{range $strsig, $binsig := .FuncSigs}}"{{$binsig}}": "{{$strsig}}",
+			{{range $strsig, $binsig := .FuncSigs}}{{printf "%q" $binsig}}: {{printf "%q" $strsig}},
 			{{end}}
 		}
 	{{end}}
 
 	{{if .InputBin}}
 		// {{.Type}}Bin is the compiled bytecode used for deploying new contracts.
-		var {{.Type}}Bin = "0x{{.InputBin}}"
+		var {{.Type}}Bin = {{printf "0x%s" .InputBin | printf "%q"}}
 
 		// Deploy{{.Type}} deploys a new Conflux contract, binding an instance of {{.Type}} to it.
 		{{- if .Libraries}}
@@ -165,7 +165,7 @@ var (
 		  {{if .Libraries}}
 		  __linkedBin := {{.Type}}Bin
 		  {{range .Libraries}}
-		  __linkedBin, err = bind.LinkLibrary(__linkedBin, "{{.Pattern}}", {{.Param}})
+		  __linkedBin, err = bind.LinkLibrary(__linkedBin, {{printf "%q" .Pattern}}, {{.Param}})
 		  if err != nil {
 		    return nil, nil, nil, err
 		  }

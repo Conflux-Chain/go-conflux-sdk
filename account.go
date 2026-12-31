@@ -162,13 +162,20 @@ func (m *AccountManager) Export(address types.Address, passphrase string) (strin
 	return "0x" + keystr, nil
 }
 
-// Delete deletes the specified account and remove the keystore file from keystore directory.
+// Delete deletes the specified account and remove the keystore file from keystore directory. The account can't be used to
+// sign any more even if it's unlocked.
 func (m *AccountManager) Delete(address types.Address, passphrase string) error {
 	account, err := m.account(address)
 	if err != nil {
 		return err
 	}
-	return m.ks.Delete(account, passphrase)
+	if err := m.ks.Delete(account, passphrase); err != nil {
+		return err
+	}
+
+	// The keystore keeps the private key of unlocked account in memory after deleting it
+	m.cfxAddressDic.Delete(address.GetHexAddress())
+	return m.ks.Lock(account.Address)
 }
 
 // Update updates the passphrase of specified account.

@@ -8,12 +8,14 @@ Please see example from [example_bulk](https://github.com/conflux-fans/go-conflu
 2. `BulkCaller.Cfx().XXX` *(XXX means RPC methods)* to append request, and the returned result and error are pointers for saving results after requests are sent.
    > Besides `Cfx`, there are also `Debug`, `Trace`, `Pos` methods for acquiring RPC methods for the corresponding namespace
 3. `BulkCaller.Execute` to send requests.
-4. The result and error pointer of step 2 are filled by request results
+4. The result and error pointer of step 2 are filled by request results. The error is `bulk.ErrNullResponse` if the node responds null, for example the block or transaction receipt is not found, and the result is meaningless in this case. The only exception is `FilterTraces`, which returns an empty list without error because the node responds null if no trace matches.
+   > The result of methods returning lists is a pointer of slice, for example `GetLogs` returns `*[]types.Log`. Dereference it after `Execute`, because it's empty before that.
 5. `BulkCaller.Clear` to clear request cache for new bulk call action.
 
 ```golang
 gasPrice, gasPriceErr := bulkCaller.Cfx().GetGasPrice()
 nonce, nonceErr := bulkCaller.Cfx().GetNextNonce(<addresses>)
+logs, logsErr := bulkCaller.Cfx().GetLogs(<filter>)
 err = bulkCaller.Execute()
 if err != nil {
 	panic(fmt.Sprintf("%+v", err))
@@ -26,9 +28,16 @@ if *gasPriceErr != nil{
 if *nonceErr != nil{
     // handle error
 }
-// gasPrice and nonce are queried result
+// *logsErr means query `GetLogs` failed
+if *logsErr != nil{
+    // handle error
+}
+// gasPrice, nonce and logs are queried result
 fmt.Printf("gasPrice %v", gasPrice)
 fmt.Printf("nonce %v", nonce)
+for _, log := range *logs {
+    fmt.Printf("log %v", log)
+}
 ```
 [Example Location](https://github.com/conflux-fans/go-conflux-sdk-examples/blob/9074ff226371a3610e5f98cfb4bd32c4ae3d126e/example_bulk/main.go#L68)
 

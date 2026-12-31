@@ -2,7 +2,6 @@ package internalcontract
 
 import (
 	"math/big"
-	"sync"
 
 	sdk "github.com/Conflux-Chain/go-conflux-sdk"
 	"github.com/Conflux-Chain/go-conflux-sdk/types"
@@ -20,32 +19,17 @@ type ParamsControlVote struct {
 	Votes      [3]*big.Int
 }
 
-var paramsControlMap sync.Map
-var paramsControlMu sync.Mutex
-
 // NewParamsControl gets the ParamsControl contract object
 func NewParamsControl(client sdk.ClientOperator) (s ParamsControl, err error) {
-	netId, err := client.GetNetworkID()
+	address, err := getParamsControlAddress(client)
 	if err != nil {
-		return ParamsControl{}, err
+		return s, errors.Wrap(err, "failed to get ParamsControl address")
 	}
-	val, ok := paramsControlMap.Load(netId)
-	if !ok {
-		paramsControlMu.Lock()
-		defer paramsControlMu.Unlock()
-		abi := getParamsControlAbi()
-		address, e := getParamsControlAddress(client)
-		if e != nil {
-			return s, errors.Wrap(e, "failed to get ParamsControl address")
-		}
-		contract, e := sdk.NewContract([]byte(abi), client, &address)
-		if e != nil {
-			return s, errors.Wrap(e, "failed to new ParamsControl contract")
-		}
-		val = ParamsControl{Contract: *contract}
-		paramsControlMap.Store(netId, val)
+	contract, err := sdk.NewContract([]byte(getParamsControlAbi()), client, &address)
+	if err != nil {
+		return s, errors.Wrap(err, "failed to new ParamsControl contract")
 	}
-	return val.(ParamsControl), nil
+	return ParamsControl{Contract: *contract}, nil
 }
 
 func getParamsControlAbi() string {

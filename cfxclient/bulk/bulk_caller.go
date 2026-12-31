@@ -96,7 +96,8 @@ func (b *BulkCaller) Txpool() *BulkTxpoolCaller {
 	return b.txpool
 }
 
-// Execute sends all rpc requests in queue by rpc call "batch" on one request
+// Execute sends all rpc requests in queue by rpc call "batch" on one request, and fills the result and error of each
+// request. The error is ErrNullResponse if the node responds null.
 func (b *BulkCaller) Execute() error {
 	_errors, _err := batchCall(b.BulkCallerCore.caller, b.BulkCallerCore.batchElems, b.outHandlers)
 	if _err != nil {
@@ -119,12 +120,21 @@ func (b *BulkCaller) Clear() {
 	}
 }
 
+// methodFilterTraces is the only method of which the null response means an empty list
+const methodFilterTraces = "trace_filter"
+
 func batchCall(caller sdk.ClientOperator,
 	batchElems *[]rpc.BatchElem,
 	outHandlers map[int]*OutputHandler,
 ) ([]error, error) {
 	if len(*batchElems) == 0 {
 		return nil, nil
+	}
+
+	// The interface which holds the pointer of result is set to nil if the response is null
+	results := make([]interface{}, len(*batchElems))
+	for i, v := range *batchElems {
+		results[i] = *v.Result.(*interface{})
 	}
 
 	err := caller.BatchCallRPC(*batchElems)
@@ -135,6 +145,18 @@ func batchCall(caller sdk.ClientOperator,
 	_errors := make([]error, len(*batchElems))
 	for i, v := range *batchElems {
 		_errors[i] = v.Error
+
+		result := v.Result.(*interface{})
+		if v.Error == nil && *result == nil && results[i] != nil {
+			// restore it, otherwise the result is lost when executing again
+			*result = results[i]
+			if v.Method == methodFilterTraces {
+				// the node responds null if no trace matches, so clear the result of the last execution
+				reflect.ValueOf(results[i]).Elem().SetZero()
+			} else {
+				_errors[i] = ErrNullResponse
+			}
+		}
 	}
 
 	if outHandlers == nil {
@@ -142,7 +164,7 @@ func batchCall(caller sdk.ClientOperator,
 	}
 
 	for i, v := range *batchElems {
-		if v.Error != nil {
+		if _errors[i] != nil {
 			continue
 		}
 

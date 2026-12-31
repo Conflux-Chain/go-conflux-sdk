@@ -2,7 +2,6 @@ package internalcontract
 
 import (
 	"math/big"
-	"sync"
 
 	sdk "github.com/Conflux-Chain/go-conflux-sdk"
 	"github.com/Conflux-Chain/go-conflux-sdk/types"
@@ -16,33 +15,17 @@ type CrossSpaceCall struct {
 	sdk.Contract
 }
 
-var crossSpaceCallMap sync.Map
-var crossSpaceCallMu sync.Mutex
-
 // NewCrossSpaceCall gets the CrossSpaceCall contract object
 func NewCrossSpaceCall(client sdk.ClientOperator) (s CrossSpaceCall, err error) {
-	netId, err := client.GetNetworkID()
+	address, err := getCrossSpaceCallAddress(client)
 	if err != nil {
-		return CrossSpaceCall{}, err
+		return s, errors.Wrap(err, "failed to get CrossSpaceCall address")
 	}
-	val, ok := crossSpaceCallMap.Load(netId)
-	if !ok {
-		crossSpaceCallMu.Lock()
-		defer crossSpaceCallMu.Unlock()
-		abi := getCrossSpaceCallAbi()
-		address, e := getCrossSpaceCallAddress(client)
-		if e != nil {
-			return s, errors.Wrap(e, "failed to get CrossSpaceCall address")
-		}
-		contract, e := sdk.NewContract([]byte(abi), client, &address)
-		if e != nil {
-			return s, errors.Wrap(e, "failed to new CrossSpaceCall contract")
-		}
-
-		val = CrossSpaceCall{Contract: *contract}
-		crossSpaceCallMap.Store(netId, val)
+	contract, err := sdk.NewContract([]byte(getCrossSpaceCallAbi()), client, &address)
+	if err != nil {
+		return s, errors.Wrap(err, "failed to new CrossSpaceCall contract")
 	}
-	return val.(CrossSpaceCall), nil
+	return CrossSpaceCall{Contract: *contract}, nil
 }
 
 func getCrossSpaceCallAbi() string {

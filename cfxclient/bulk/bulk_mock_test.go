@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math/big"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -66,29 +67,162 @@ func TestBulkCallerErrorOfEachRequest(t *testing.T) {
 		}
 		return nil, nil
 	}
-	for _, method := range []string{"cfx_getTransactionByHash", "cfx_getTransactionReceipt", "cfx_getBlockByHash"} {
+	for _, method := range []string{"cfx_getTransactionByHash", "cfx_getTransactionReceipt", "cfx_getBlockByHash", "cfx_getConfirmationRiskByHash", "cfx_call"} {
 		node.Handle(method, respond)
 	}
 
 	caller := bulk.NewBulkCaller(sdk.MustNewClient(node.URL))
 	existTx, existErr := caller.GetTransactionByHash(exist)
 	_, badErr := caller.GetTransactionByHash(bad)
-	missingTx, missingErr := caller.GetTransactionByHash(missing)
-	receipt, receiptErr := caller.GetTransactionReceipt(missing)
-	summary, summaryErr := caller.GetBlockSummaryByHash(missing)
-	block, blockErr := caller.GetBlockByHash(missing)
+	_, missingErr := caller.GetTransactionByHash(missing)
+	_, receiptErr := caller.GetTransactionReceipt(missing)
+	_, summaryErr := caller.GetBlockSummaryByHash(missing)
+	_, blockErr := caller.GetBlockByHash(missing)
+	_, riskErr := caller.GetRawBlockConfirmationRisk(missing)
+	callErr := new(error)
+	caller.Customer().ContractCall(types.CallRequest{To: &contractAddress}, nil, func([]byte) error {
+		t.Error("null must not be decoded")
+		return nil
+	}, callErr)
 
 	assert.NoError(t, caller.Execute())
 	assert.NoError(t, *existErr)
 	assert.Equal(t, exist, existTx.Hash)
 	assert.ErrorContains(t, *badErr, "node is busy")
-	for _, err := range []*error{missingErr, receiptErr, summaryErr, blockErr} {
-		assert.NoError(t, *err)
+	for _, err := range []*error{missingErr, receiptErr, summaryErr, blockErr, riskErr, callErr} {
+		assert.ErrorIs(t, *err, bulk.ErrNullResponse)
 	}
-	assert.Equal(t, &types.Transaction{}, missingTx)
-	assert.Equal(t, &types.TransactionReceipt{}, receipt)
-	assert.Equal(t, &types.BlockSummary{}, summary)
-	assert.Equal(t, &types.Block{}, block)
+}
+
+// The result is still filled if the request is executed again after the node responded null.
+func TestBulkCallerExecuteAgainAfterNull(t *testing.T) {
+	node := mockrpc.New(t, 1, 1)
+	node.Return("cfx_getConfirmationRiskByHash", nil)
+	caller := bulk.NewBulkCaller(sdk.MustNewClient(node.URL))
+
+	risk, riskErr := caller.GetRawBlockConfirmationRisk("0x1111111111111111111111111111111111111111111111111111111111111111")
+	assert.NoError(t, caller.Execute())
+	assert.ErrorIs(t, *riskErr, bulk.ErrNullResponse)
+
+	node.Return("cfx_getConfirmationRiskByHash", "0x5")
+	assert.NoError(t, caller.Execute())
+	assert.NoError(t, *riskErr)
+	assert.Equal(t, "0x5", risk.String())
+}
+
+// Results are filled after executing, so all of them must be pointers.
+func TestBulkCallerResultsArePointers(t *testing.T) {
+	caller := bulk.NewBulkCaller(sdk.MustNewClient(mockrpc.New(t, 1, 1).URL))
+	for _, namespace := range []interface{}{caller.Cfx(), caller.Debug(), caller.Trace(), caller.Pos(), caller.Txpool()} {
+		typ := reflect.TypeOf(namespace)
+		for i := 0; i < typ.NumMethod(); i++ {
+			method := typ.Method(i)
+			if method.Name == "Execute" {
+				continue
+			}
+			for j := 0; j < method.Type.NumOut(); j++ {
+				assert.Equal(t, reflect.Ptr, method.Type.Out(j).Kind(), "%v.%v returns %v", typ, method.Name, method.Type.Out(j))
+			}
+		}
+	}
+}
+
+func TestBulkCallerFillsLists(t *testing.T) {
+	const hash = "0x1111111111111111111111111111111111111111111111111111111111111111"
+	trace := map[string]interface{}{"type": "call", "action": map[string]interface{}{}, "transactionHash": hash}
+	receipt := map[string]interface{}{"transactionHash": hash}
+
+	// each node response is a list with the only element, and get returns a field of it
+	tests := []struct {
+		method  string
+		request func(caller *bulk.BulkCaller) (interface{}, *error)
+		element interface{}
+		get     func(first interface{}) string
+		expect  string
+	}{
+		{"cfx_getLogs", func(c *bulk.BulkCaller) (interface{}, *error) { return c.GetLogs(types.LogFilter{}) },
+			map[string]interface{}{"address": contractAddress, "topics": []string{hash}, "data": "0x01"},
+			func(v interface{}) string { return v.(types.Log).Topics[0].String() }, hash},
+		{"cfx_getBlocksByEpoch", func(c *bulk.BulkCaller) (interface{}, *error) { return c.GetBlocksByEpoch(types.EpochLatestState) },
+			hash, func(v interface{}) string { return string(v.(types.Hash)) }, hash},
+		{"cfx_getSkippedBlocksByEpoch", func(c *bulk.BulkCaller) (interface{}, *error) {
+			return c.GetSkippedBlocksByEpoch(types.EpochLatestState)
+		}, hash, func(v interface{}) string { return string(v.(types.Hash)) }, hash},
+		{"cfx_getBlockRewardInfo", func(c *bulk.BulkCaller) (interface{}, *error) {
+			return c.GetBlockRewardInfo(*types.EpochLatestState)
+		}, map[string]interface{}{"blockHash": hash, "author": contractAddress, "totalReward": "0x5"},
+			func(v interface{}) string { return v.(types.RewardInfo).TotalReward.String() }, "0x5"},
+		{"cfx_getDepositList", func(c *bulk.BulkCaller) (interface{}, *error) { return c.GetDepositList(contractAddress) },
+			map[string]interface{}{"amount": "0x6"},
+			func(v interface{}) string { return v.(types.DepositInfo).Amount.String() }, "0x6"},
+		{"cfx_getVoteList", func(c *bulk.BulkCaller) (interface{}, *error) { return c.GetVoteList(contractAddress) },
+			map[string]interface{}{"amount": "0x7"},
+			func(v interface{}) string { return v.(types.VoteStakeInfo).Amount.String() }, "0x7"},
+		{"cfx_openedMethodGroups", func(c *bulk.BulkCaller) (interface{}, *error) { return c.GetOpenedMethodGroups() },
+			"cfx", func(v interface{}) string { return v.(string) }, "cfx"},
+		{"cfx_getEpochReceipts", func(c *bulk.BulkCaller) (interface{}, *error) {
+			return c.Debug().GetEpochReceipts(*types.NewEpochOrBlockHashWithEpoch(types.EpochLatestState))
+		}, []interface{}{receipt}, func(v interface{}) string { return v.([]types.TransactionReceipt)[0].TransactionHash.String() }, hash},
+		{"trace_filter", func(c *bulk.BulkCaller) (interface{}, *error) { return c.Trace().FilterTraces(types.TraceFilter{}) },
+			trace, func(v interface{}) string { return v.(types.LocalizedTrace).TransactionHash.String() }, hash},
+		{"trace_transaction", func(c *bulk.BulkCaller) (interface{}, *error) { return c.Trace().GetTransactionTraces(hash) },
+			trace, func(v interface{}) string { return v.(types.LocalizedTrace).TransactionHash.String() }, hash},
+	}
+
+	for _, test := range tests {
+		t.Run(test.method, func(t *testing.T) {
+			node := mockrpc.New(t, 1, 1)
+			caller := bulk.NewBulkCaller(sdk.MustNewClient(node.URL))
+			result, resultErr := test.request(caller)
+			length := func() int { return reflect.Indirect(reflect.ValueOf(result)).Len() }
+
+			node.Return(test.method, []interface{}{test.element})
+			assert.NoError(t, caller.Execute())
+			assert.NoError(t, *resultErr)
+			if assert.Equal(t, 1, length()) {
+				first := reflect.Indirect(reflect.ValueOf(result)).Index(0).Interface()
+				assert.Equal(t, test.expect, test.get(first))
+			}
+
+			// an empty list is not an error
+			node.Return(test.method, []interface{}{})
+			assert.NoError(t, caller.Execute())
+			assert.NoError(t, *resultErr)
+			assert.Equal(t, 0, length())
+		})
+	}
+}
+
+func TestBulkCallerNullOfLists(t *testing.T) {
+	node := mockrpc.New(t, 1, 1)
+	node.Return("cfx_getLogs", nil)
+	node.Return("trace_transaction", nil)
+	node.Return("trace_filter", nil)
+	caller := bulk.NewBulkCaller(sdk.MustNewClient(node.URL))
+
+	_, logsErr := caller.GetLogs(types.LogFilter{})
+	txTraces, txTracesErr := caller.Trace().GetTransactionTraces("0x1111111111111111111111111111111111111111111111111111111111111111")
+	// the node responds null if no trace matches
+	filtered, filteredErr := caller.Trace().FilterTraces(types.TraceFilter{})
+	for _, traces := range []int{0, 1, 0} {
+		if traces > 0 {
+			node.Return("trace_transaction", []interface{}{map[string]interface{}{"type": "call", "action": map[string]interface{}{}}})
+			node.Return("trace_filter", []interface{}{map[string]interface{}{"type": "call", "action": map[string]interface{}{}}})
+		} else {
+			node.Return("trace_transaction", nil)
+			node.Return("trace_filter", nil)
+		}
+		assert.NoError(t, caller.Execute())
+		assert.ErrorIs(t, *logsErr, bulk.ErrNullResponse)
+		assert.NoError(t, *filteredErr)
+		assert.Len(t, *filtered, traces)
+		if traces > 0 {
+			assert.NoError(t, *txTracesErr)
+			assert.Len(t, *txTraces, traces)
+		} else {
+			assert.ErrorIs(t, *txTracesErr, bulk.ErrNullResponse)
+		}
+	}
 }
 
 func TestBulkSenderNonceOfAddressAliases(t *testing.T) {

@@ -86,7 +86,7 @@ func (client *BulkCfxCaller) GetCode(address types.Address, epoch ...*types.Epoc
 }
 
 // GetBlockSummaryByHash returns the block summary of specified blockHash
-// If the block is not found, the result is an empty value rather than nil, and the error is nil.
+// If the block is not found, the error is ErrNullResponse.
 func (client *BulkCfxCaller) GetBlockSummaryByHash(blockHash types.Hash) (*types.BlockSummary, *error) {
 	result := new(types.BlockSummary)
 	err := new(error)
@@ -97,7 +97,7 @@ func (client *BulkCfxCaller) GetBlockSummaryByHash(blockHash types.Hash) (*types
 }
 
 // GetBlockByHash returns the block of specified blockHash
-// If the block is not found, the result is an empty value rather than nil, and the error is nil.
+// If the block is not found, the error is ErrNullResponse.
 func (client *BulkCfxCaller) GetBlockByHash(blockHash types.Hash) (*types.Block, *error) {
 	result := new(types.Block)
 	err := new(error)
@@ -161,7 +161,7 @@ func (client *BulkCfxCaller) GetBestBlockHash() (*types.Hash, *error) {
 
 // GetRawBlockConfirmationRisk indicates the risk coefficient that
 // the pivot block of the epoch where the block is located becomes a normal block.
-// It will return nil if block not exist
+// If the block is not found, the error is ErrNullResponse.
 func (client *BulkCfxCaller) GetRawBlockConfirmationRisk(blockhash types.Hash) (*hexutil.Big, *error) {
 	result := new(hexutil.Big)
 	err := new(error)
@@ -193,8 +193,8 @@ func (client *BulkCfxCaller) Call(request types.CallRequest, epoch *types.Epoch)
 }
 
 // GetLogs returns logs that matching the specified filter.
-func (client *BulkCfxCaller) GetLogs(filter types.LogFilter) ([]types.Log, *error) {
-	result := make([]types.Log, 0)
+func (client *BulkCfxCaller) GetLogs(filter types.LogFilter) (*[]types.Log, *error) {
+	result := new([]types.Log)
 	err := new(error)
 
 	elem := newBatchElem(result, "cfx_getLogs", filter)
@@ -203,7 +203,7 @@ func (client *BulkCfxCaller) GetLogs(filter types.LogFilter) ([]types.Log, *erro
 }
 
 // GetTransactionByHash returns transaction for the specified txHash.
-// If the transaction is not found, the result is an empty value rather than nil, and the error is nil.
+// If the transaction is not found, the error is ErrNullResponse.
 func (client *BulkCfxCaller) GetTransactionByHash(txHash types.Hash) (*types.Transaction, *error) {
 	result := new(types.Transaction)
 	err := new(error)
@@ -226,8 +226,8 @@ func (client *BulkCfxCaller) EstimateGasAndCollateral(request types.CallRequest,
 }
 
 // GetBlocksByEpoch returns the blocks hash in the specified epoch.
-func (client *BulkCfxCaller) GetBlocksByEpoch(epoch *types.Epoch) ([]types.Hash, *error) {
-	result := make([]types.Hash, 0)
+func (client *BulkCfxCaller) GetBlocksByEpoch(epoch *types.Epoch) (*[]types.Hash, *error) {
+	result := new([]types.Hash)
 	err := new(error)
 
 	elem := newBatchElem(result, "cfx_getBlocksByEpoch", epoch)
@@ -236,7 +236,7 @@ func (client *BulkCfxCaller) GetBlocksByEpoch(epoch *types.Epoch) ([]types.Hash,
 }
 
 // GetTransactionReceipt returns the receipt of specified transaction hash.
-// If no receipt is found, the result is an empty value rather than nil, and the error is nil.
+// If no receipt is found, the error is ErrNullResponse.
 func (client *BulkCfxCaller) GetTransactionReceipt(txHash types.Hash) (*types.TransactionReceipt, *error) {
 	result := new(types.TransactionReceipt)
 	err := new(error)
@@ -248,7 +248,7 @@ func (client *BulkCfxCaller) GetTransactionReceipt(txHash types.Hash) (*types.Tr
 
 // ===new rpc===
 
-// GetAdmin returns admin of the given contract, it will return nil if contract not exist
+// GetAdmin returns admin of the given contract, the error is ErrNullResponse if contract not exist
 func (client *BulkCfxCaller) GetAdmin(contractAddress types.Address, epoch ...*types.Epoch) (*types.Address, *error) {
 	result := new(types.Address)
 	err := new(error)
@@ -343,8 +343,8 @@ func (client *BulkCfxCaller) CheckBalanceAgainstTransaction(accountAddress types
 }
 
 // GetSkippedBlocksByEpoch returns skipped block hashes of given epoch
-func (client *BulkCfxCaller) GetSkippedBlocksByEpoch(epoch *types.Epoch) ([]types.Hash, *error) {
-	result := make([]types.Hash, 0)
+func (client *BulkCfxCaller) GetSkippedBlocksByEpoch(epoch *types.Epoch) (*[]types.Hash, *error) {
+	result := new([]types.Hash)
 	err := new(error)
 
 	elem := newBatchElem(result, "cfx_getSkippedBlocksByEpoch", epoch)
@@ -388,8 +388,8 @@ func (client *BulkCfxCaller) GetAccumulateInterestRate(epoch ...*types.Epoch) (*
 }
 
 // GetBlockRewardInfo returns block reward information in an epoch
-func (client *BulkCfxCaller) GetBlockRewardInfo(epoch types.Epoch) ([]types.RewardInfo, *error) {
-	result := make([]types.RewardInfo, 0)
+func (client *BulkCfxCaller) GetBlockRewardInfo(epoch types.Epoch) (*[]types.RewardInfo, *error) {
+	result := new([]types.RewardInfo)
 	err := new(error)
 
 	elem := newBatchElem(result, "cfx_getBlockRewardInfo", epoch)
@@ -408,8 +408,8 @@ func (client *BulkCfxCaller) GetClientVersion() (*string, *error) {
 }
 
 // GetDepositList returns deposit list of the given account.
-func (client *BulkCfxCaller) GetDepositList(address types.Address, epoch ...*types.Epoch) ([]types.DepositInfo, *error) {
-	result := make([]types.DepositInfo, 0)
+func (client *BulkCfxCaller) GetDepositList(address types.Address, epoch ...*types.Epoch) (*[]types.DepositInfo, *error) {
+	result := new([]types.DepositInfo)
 	err := new(error)
 	realEpoch := get1stEpochIfy(epoch)
 
@@ -419,8 +419,8 @@ func (client *BulkCfxCaller) GetDepositList(address types.Address, epoch ...*typ
 }
 
 // GetVoteList returns vote list of the given account.
-func (client *BulkCfxCaller) GetVoteList(address types.Address, epoch ...*types.Epoch) ([]types.VoteStakeInfo, *error) {
-	result := make([]types.VoteStakeInfo, 0)
+func (client *BulkCfxCaller) GetVoteList(address types.Address, epoch ...*types.Epoch) (*[]types.VoteStakeInfo, *error) {
+	result := new([]types.VoteStakeInfo)
 	err := new(error)
 	realEpoch := get1stEpochIfy(epoch)
 

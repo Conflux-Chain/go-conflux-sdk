@@ -26,22 +26,23 @@ func (client *BulkTraceCaller) GetBlockTraces(blockHash types.Hash) (*types.Loca
 	return result, err
 }
 
-// GetFilterTraces returns all traces matching the provided filter.
+// FilterTraces returns all traces matching the provided filter. The result is empty and the error is nil if none matches.
 func (client *BulkTraceCaller) FilterTraces(traceFilter types.TraceFilter) (*[]types.LocalizedTrace, *error) {
 	result := new([]types.LocalizedTrace)
 	err := new(error)
 
-	elem := newBatchElem(&result, "trace_filter", traceFilter)
+	elem := newBatchElem(result, methodFilterTraces, traceFilter)
 	(*BulkCallerCore)(client).appendElemsAndError(elem, err)
 	return result, err
 }
 
 // GetTransactionTraces returns all traces produced at the given transaction.
+// If the transaction is not found, the error is ErrNullResponse.
 func (client *BulkTraceCaller) GetTransactionTraces(txHash types.Hash) (*[]types.LocalizedTrace, *error) {
 	result := new([]types.LocalizedTrace)
 	err := new(error)
 
-	elem := newBatchElem(&result, "trace_transaction", txHash)
+	elem := newBatchElem(result, "trace_transaction", txHash)
 	(*BulkCallerCore)(client).appendElemsAndError(elem, err)
 	return result, err
 }

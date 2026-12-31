@@ -2,7 +2,6 @@ package internalcontract
 
 import (
 	"math/big"
-	"sync"
 
 	sdk "github.com/Conflux-Chain/go-conflux-sdk"
 	"github.com/Conflux-Chain/go-conflux-sdk/bind"
@@ -17,32 +16,17 @@ type PoSRegister struct {
 	sdk.Contract
 }
 
-var poSRegisterMap sync.Map
-var poSRegisterMu sync.Mutex
-
 // NewPoSRegister gets the PoSRegister contract object
 func NewPoSRegister(client sdk.ClientOperator) (s PoSRegister, err error) {
-	netId, err := client.GetNetworkID()
+	address, err := getPoSRegisterAddress(client)
 	if err != nil {
-		return PoSRegister{}, err
+		return s, errors.Wrap(err, "failed to get PoSRegister address")
 	}
-	val, ok := poSRegisterMap.Load(netId)
-	if !ok {
-		poSRegisterMu.Lock()
-		defer poSRegisterMu.Unlock()
-		abi := getPoSRegisterAbi()
-		address, e := getPoSRegisterAddress(client)
-		if e != nil {
-			return s, errors.Wrap(e, "failed to get PoSRegister address")
-		}
-		contract, e := sdk.NewContract([]byte(abi), client, &address)
-		if e != nil {
-			return s, errors.Wrap(e, "failed to new PoSRegister contract")
-		}
-		val = PoSRegister{Contract: *contract}
-		poSRegisterMap.Store(netId, val)
+	contract, err := sdk.NewContract([]byte(getPoSRegisterAbi()), client, &address)
+	if err != nil {
+		return s, errors.Wrap(err, "failed to new PoSRegister contract")
 	}
-	return val.(PoSRegister), nil
+	return PoSRegister{Contract: *contract}, nil
 }
 
 func getPoSRegisterAbi() string {
