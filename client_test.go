@@ -6,6 +6,7 @@ import (
 	"os"
 	"testing"
 
+	"github.com/Conflux-Chain/go-conflux-sdk/internal/mockrpc"
 	"github.com/Conflux-Chain/go-conflux-sdk/types"
 	"github.com/Conflux-Chain/go-conflux-sdk/types/cfxaddress"
 	"github.com/ethereum/go-ethereum/common"
@@ -26,6 +27,24 @@ func TestNewClientNotCrash(t *testing.T) {
 func TestClose(t *testing.T) {
 	c := MustNewClient("https://test.confluxrpc.com")
 	c.Close()
+}
+
+func TestNewAddressChecksNetworkOfClient(t *testing.T) {
+	const hex = "0x1a2f80341409639ea6a35bbcab8299066109aa55"
+	testnet, mainnet := cfxaddress.MustNewFromHex(hex, 1), cfxaddress.MustNewFromHex(hex, 1029)
+	client := MustNewClient(mockrpc.New(t, 1, 1).URL)
+	defer client.Close()
+
+	for _, input := range []string{hex, testnet.String()} {
+		address, err := client.NewAddress(input)
+		assert.NoError(t, err)
+		assert.Equal(t, testnet, address)
+		assert.Equal(t, testnet, client.MustNewAddress(input))
+	}
+
+	_, err := client.NewAddress(mainnet.String())
+	assert.ErrorContains(t, err, "mismatch")
+	assert.Panics(t, func() { client.MustNewAddress(mainnet.String()) })
 }
 
 func TestClientHookCallContext(t *testing.T) {
